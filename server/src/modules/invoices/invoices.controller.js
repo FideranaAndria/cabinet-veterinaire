@@ -2,7 +2,7 @@ import { pool } from '../../db/pool.js';
 import { HttpError } from '../../utils/http-error.js';
 
 function money(value) {
-  return Number(Number(value).toFixed(2));
+  return Math.round(Number(value));
 }
 
 function calculateLineTotal(quantity, unitPrice, vatRate) {
@@ -66,12 +66,17 @@ async function refreshInvoiceBalance(connection, invoiceId) {
 }
 
 export async function listInvoices(request, response) {
-  const { client_id: clientId, animal_id: animalId, status, page, pageSize } = request.query;
+  const { client_id: clientId, animal_id: animalId, status, start_date, end_date, page, pageSize } = request.query;
   const conditions = [];
   const values = [];
+  
   if (clientId) { conditions.push('invoices.client_id = ?'); values.push(clientId); }
   if (animalId) { conditions.push('invoices.animal_id = ?'); values.push(animalId); }
   if (status) { conditions.push('invoices.status = ?'); values.push(status); }
+  
+  // NOUVEAU : Filtre par date
+  if (start_date) { conditions.push('invoices.issue_date >= ?'); values.push(start_date); }
+  if (end_date) { conditions.push('invoices.issue_date <= ?'); values.push(end_date); }
 
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
   const offset = (page - 1) * pageSize;
@@ -79,8 +84,12 @@ export async function listInvoices(request, response) {
   const [rows] = await pool.execute(
     `SELECT invoices.id, invoices.client_id, invoices.animal_id, invoices.invoice_number,
             invoices.issue_date, invoices.due_date, invoices.status,
-            invoices.total_amount, invoices.paid_amount, invoices.balance_amount
+            invoices.total_amount, invoices.paid_amount, invoices.balance_amount,
+            clients.first_name AS client_first_name, clients.last_name AS client_last_name,
+            animals.name AS animal_name
      FROM invoices
+     JOIN clients ON clients.id = invoices.client_id
+     JOIN animals ON animals.id = invoices.animal_id
      ${where}
      ORDER BY invoices.issue_date DESC, invoices.id DESC
      LIMIT ? OFFSET ?`,
@@ -138,7 +147,7 @@ export async function createInvoice(request, response) {
     totalAmount = money(totalAmount);
     await connection.execute(
       'UPDATE invoices SET total_amount = ?, paid_amount = 0, balance_amount = ?, status = ? WHERE id = ?',
-      [totalAmount, totalAmount, 'DRAFT', invoiceId],
+      [totalAmount, totalAmount, 'SENT', invoiceId], // <--- MODIFIÉ ICI : 'SENT' au lieu de 'DRAFT'
     );
     await connection.commit();
 
@@ -196,7 +205,6 @@ export async function createInvoicePayment(request, response) {
     connection.release();
   }
 }
-// Ajouter ces fonctions à la fin
 
 export async function cancelInvoice(request, response) {
   const connection = await pool.getConnection();
@@ -230,13 +238,12 @@ export async function cancelInvoice(request, response) {
 
 export async function createInvoiceFromConsultation(request, response) {
   const { consultationId } = request.params;
-  const { lines } = request.body; // On récupère les actes envoyés par React
+  const { lines } = request.body;
   
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
 
-    // 1. Récupérer la consultation
     const [consultRows] = await connection.execute(
       `SELECT c.id, c.client_id, c.animal_id, c.veterinarian_id, c.reason
        FROM consultations c WHERE c.id = ? LIMIT 1`,
@@ -245,7 +252,6 @@ export async function createInvoiceFromConsultation(request, response) {
     if (consultRows.length === 0) throw new HttpError(404, 'Consultation introuvable.');
     const consultation = consultRows[0];
 
-    // Vérifier qu'une facture n'existe pas déjà
     const [existing] = await connection.execute(
       'SELECT id FROM invoices WHERE consultation_id = ? LIMIT 1',
       [consultationId],
@@ -254,7 +260,6 @@ export async function createInvoiceFromConsultation(request, response) {
       throw new HttpError(422, 'Une facture existe déjà pour cette consultation.');
     }
 
-    // 2. Créer l'en-tête de la facture
     const invoiceNumber = `INV-${Date.now()}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
     const today = new Date().toISOString().slice(0, 10);
     const dueDate = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -278,7 +283,6 @@ export async function createInvoiceFromConsultation(request, response) {
     const invoiceId = result.insertId;
     let totalAmount = 0;
 
-    // 3. Insérer les lignes envoyées par React
     if (lines && lines.length > 0) {
       for (const line of lines) {
         const qty = Number(line.quantity || 1);
@@ -294,19 +298,18 @@ export async function createInvoiceFromConsultation(request, response) {
         totalAmount += lineTotal;
       }
     } else {
-      // Si aucune ligne (sécurité), on met une ligne par défaut
-      totalAmount = 15.00;
+      const defaultPrice = 70500;
+      totalAmount = defaultPrice;
       await connection.execute(
         `INSERT INTO invoice_lines (invoice_id, description, quantity, unit_price, vat_rate, line_total)
-         VALUES (?, ?, 1, 15.00, 0, 15.00)`,
-        [invoiceId, `Consultation : ${consultation.reason}`],
+         VALUES (?, ?, 1, ?, 0, ?)`,
+        [invoiceId, `Consultation : ${consultation.reason}`, defaultPrice, defaultPrice],
       );
     }
 
-    // 4. Mettre à jour les totaux de la facture
     await connection.execute(
       'UPDATE invoices SET total_amount = ?, balance_amount = ?, status = ? WHERE id = ?',
-      [totalAmount, totalAmount, 'SENT', invoiceId], // On met 'SENT' car la facture est générée
+      [totalAmount, totalAmount, 'SENT', invoiceId],
     );
 
     await connection.commit();
@@ -321,10 +324,55 @@ export async function createInvoiceFromConsultation(request, response) {
 
 export async function listServicePrices(request, response) {
   const [rows] = await pool.execute(
-    `SELECT id, service_code, label, category, description, price, vat_rate, unit
-     FROM service_prices
-     WHERE is_active = 1
-     ORDER BY category, label`,
+    `SELECT id, service_code, label, category, description, price, vat_rate, unit 
+     FROM service_prices 
+     WHERE is_active = 1 
+     ORDER BY category, label`
   );
   response.json({ success: true, data: rows });
+}
+
+export async function createServicePrice(request, response) {
+  const { service_code, label, category, description, price, vat_rate, unit } = request.body;
+  
+  const [existing] = await pool.execute('SELECT id FROM service_prices WHERE service_code = ?', [service_code]);
+  if (existing.length > 0) {
+    throw new HttpError(409, 'Un tarif avec ce code existe déjà.');
+  }
+
+  const [result] = await pool.execute(
+    `INSERT INTO service_prices 
+     (service_code, label, category, description, price, vat_rate, unit, created_by) 
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [service_code, label, category, description || null, price, vat_rate, unit, request.auth.id]
+  );
+
+  const [rows] = await pool.execute('SELECT * FROM service_prices WHERE id = ?', [result.insertId]);
+  response.status(201).json({ success: true, data: rows[0] });
+}
+export async function updateServicePrice(request, response) {
+  const { id } = request.params;
+  const { service_code, label, category, description, price, vat_rate, unit } = request.body;
+
+  // Vérifier si le tarif existe
+  const [existingPrice] = await pool.execute('SELECT id FROM service_prices WHERE id = ?', [id]);
+  if (existingPrice.length === 0) {
+    throw new HttpError(404, 'Tarif introuvable.');
+  }
+
+  // Vérifier si le nouveau code n'est pas déjà utilisé par un AUTRE tarif
+  const [codeCheck] = await pool.execute('SELECT id FROM service_prices WHERE service_code = ? AND id != ?', [service_code, id]);
+  if (codeCheck.length > 0) {
+    throw new HttpError(409, 'Un autre tarif utilise déjà ce code.');
+  }
+
+  await pool.execute(
+    `UPDATE service_prices 
+     SET service_code = ?, label = ?, category = ?, description = ?, price = ?, vat_rate = ?, unit = ?
+     WHERE id = ?`,
+    [service_code, label, category, description || null, price, vat_rate, unit, id]
+  );
+
+  const [rows] = await pool.execute('SELECT * FROM service_prices WHERE id = ?', [id]);
+  response.json({ success: true, data: rows[0] });
 }

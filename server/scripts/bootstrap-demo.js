@@ -1,6 +1,9 @@
 import { pool } from '../src/db/pool.js';
 import bcrypt from 'bcryptjs';
 
+const EUR_TO_ARIARY = 4700;
+const toAriary = (amount) => Math.round(amount * EUR_TO_ARIARY);
+
 const hash = (password) => {
   const h = bcrypt.hashSync(password, 12);
   // Vérification immédiate : le hash doit matcher
@@ -190,7 +193,9 @@ async function bootstrapDemo() {
     ];
     await connection.query(
       `INSERT INTO products (sku, name, category, description, unit, purchase_price, sale_price, stock_quantity, stock_alert_threshold, created_by) VALUES ?`,
-      [products]
+      [products.map((product) => [
+        ...product.slice(0, 5), toAriary(product[5]), toAriary(product[6]), ...product.slice(7),
+      ])]
     );
     console.log(`✓ ${products.length} produits créés\n`);
 
@@ -203,7 +208,9 @@ async function bootstrapDemo() {
     ];
     await connection.query(
       `INSERT INTO invoices (client_id, animal_id, invoice_number, issue_date, due_date, status, total_amount, paid_amount, balance_amount, created_by) VALUES ?`,
-      [invoices]
+      [invoices.map((invoice) => [
+        ...invoice.slice(0, 6), toAriary(invoice[6]), toAriary(invoice[7]), toAriary(invoice[8]), invoice[9],
+      ])]
     );
     console.log(`✓ ${invoices.length} factures créées\n`);
 
@@ -220,7 +227,9 @@ async function bootstrapDemo() {
     ];
     await connection.query(
       `INSERT INTO invoice_lines (invoice_id, description, quantity, unit_price, vat_rate, line_total) VALUES ?`,
-      [invoiceLines]
+      [invoiceLines.map((line) => [
+        ...line.slice(0, 3), toAriary(line[3]), line[4], toAriary(line[5]),
+      ])]
     );
     console.log(`✓ ${invoiceLines.length} lignes de facture créées\n`);
 
@@ -231,7 +240,9 @@ async function bootstrapDemo() {
     ];
     await connection.query(
       `INSERT INTO invoice_payments (invoice_id, amount, payment_method, paid_at, created_by) VALUES ?`,
-      [payments]
+      [payments.map((payment) => [
+        payment[0], toAriary(payment[1]), ...payment.slice(2),
+      ])]
     );
     console.log(`✓ ${payments.length} paiements créés\n`);
 

@@ -10,10 +10,10 @@ const page = z.object({ page: z.coerce.number().int().min(1).default(1), pageSiz
 const policy = z.object({
   client_id: z.coerce.number().int().positive(), animal_id: z.coerce.number().int().positive(),
   insurer_name: z.string().trim().min(1).max(180), policy_number: z.string().trim().min(1).max(120),
-  coverage_type: z.string().trim().max(120).nullable().optional(), coverage_limit: z.coerce.number().min(0).nullable().optional(),
+  coverage_type: z.string().trim().max(120).nullable().optional(), coverage_limit: z.coerce.number().int().min(0).nullable().optional(),
   valid_from: z.string().date(), valid_until: z.string().date().nullable().optional(), notes: z.string().trim().max(5000).nullable().optional(),
 }).strict();
-const claim = z.object({ policy_id: z.coerce.number().int().positive(), invoice_id: z.coerce.number().int().positive().nullable().optional(), consultation_id: z.coerce.number().int().positive().nullable().optional(), claim_number: z.string().trim().min(1).max(120), amount: z.coerce.number().positive().max(10000000), reason: z.string().trim().min(1).max(5000) }).strict();
+const claim = z.object({ policy_id: z.coerce.number().int().positive(), invoice_id: z.coerce.number().int().positive().nullable().optional(), consultation_id: z.coerce.number().int().positive().nullable().optional(), claim_number: z.string().trim().min(1).max(120), amount: z.coerce.number().int().positive().max(47000000000), reason: z.string().trim().min(1).max(5000) }).strict();
 const claimStatus = z.object({ status: z.enum(['SUBMITTED', 'APPROVED', 'REJECTED', 'PAID', 'CANCELLED']), decision_notes: z.string().trim().max(5000).nullable().optional() }).strict();
 
 export const insuranceRouter = Router();

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import { http } from '../api/http.js';
 
 export default function NotificationsMenu() {
@@ -6,6 +6,7 @@ export default function NotificationsMenu() {
   const [items, setItems] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [error, setError] = useState('');
+  const menuRef = useRef(null);
 
   async function refresh() {
     try {
@@ -20,6 +21,16 @@ export default function NotificationsMenu() {
 
   useEffect(() => { void refresh(); }, []);
 
+  useEffect(() => {
+    function handleClickOutside(event) {
+      if (menuRef.current && !menuRef.current.contains(event.target)) {
+        setOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
   async function markRead(id) {
     try { await http.patch(`/notifications/${id}/read`); await refresh(); }
     catch { setError('Impossible de mettre à jour cette notification.'); }
@@ -31,19 +42,93 @@ export default function NotificationsMenu() {
   }
 
   return (
-    <div className="notifications-menu">
-      <button className="text-button notifications-trigger" type="button" aria-expanded={open} onClick={() => { const next = !open; setOpen(next); if (next) void refresh(); }}>
-        Notifications{unreadCount > 0 && <span className="notification-count">{unreadCount > 99 ? '99+' : unreadCount}</span>}
+    <div 
+      className="notifications-menu" 
+      ref={menuRef} 
+      style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}
+    >
+      {/* LE BOUTON : On force display inline-flex pour qu'il se comporte comme un texte */}
+      <button 
+        type="button" 
+        aria-label="Notifications"
+        aria-expanded={open} 
+        onClick={() => { const next = !open; setOpen(next); if (next) void refresh(); }}
+        style={{ 
+          display: 'inline-flex', 
+          alignItems: 'center', 
+          background: 'none', 
+          border: 'none', 
+          cursor: 'pointer', 
+          padding: 0,
+          color: 'inherit',
+          fontFamily: 'inherit',
+          fontSize: '0.875rem',
+          gap: '0.5rem'
+        }}
+      >
+        {/* Icône Cloche SVG */}
+        <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+          <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+        </svg>
+        <span>Notifications</span>
+
+        {/* Badge rouge */}
+        {unreadCount > 0 && (
+          <span style={{ 
+            background: '#ef4444', color: 'white', fontSize: '0.65rem', fontWeight: 'bold', 
+            borderRadius: '50%', width: '18px', height: '18px', display: 'inline-flex', 
+            alignItems: 'center', justifyContent: 'center' 
+          }}>
+            {unreadCount > 99 ? '99+' : unreadCount}
+          </span>
+        )}
       </button>
-      {open && <section className="notifications-popover" aria-label="Notifications">
-        <div className="notifications-heading"><strong>Notifications</strong>{unreadCount > 0 && <button className="text-button" type="button" onClick={markAllRead}>Tout lire</button>}</div>
-        {error && <p className="form-error">{error}</p>}
-        {items.length === 0 && !error && <p className="muted">Aucune notification.</p>}
-        <ul>{items.map((item) => <li className={item.read_at ? '' : 'unread'} key={item.id}>
-          <strong>{item.title}</strong><p>{item.message}</p><time>{new Date(item.created_at).toLocaleString()}</time>
-          {!item.read_at && <button className="text-button" type="button" onClick={() => markRead(item.id)}>Marquer comme lue</button>}
-        </li>)}</ul>
-      </section>}
+
+      {/* LE MENU DÉROULANT : Positionné de force en absolu sous la cloche */}
+      {open && (
+        <section 
+          className="notifications-popover" 
+          style={{ 
+            position: 'absolute', top: '150%', right: 0, 
+            width: '320px', background: 'white', borderRadius: '8px', 
+            boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05)',
+            border: '1px solid #e5e7eb', zIndex: 9999, overflow: 'hidden',
+            textAlign: 'left'
+          }}
+        >
+          <div style={{ padding: '1rem', borderBottom: '1px solid #e5e7eb', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <strong>Notifications</strong>
+            {unreadCount > 0 && (
+              <button className="text-button" type="button" onClick={markAllRead} style={{ fontSize: '0.8rem', color: '#0f766e', background: 'none', border: 'none', cursor: 'pointer' }}>
+                Tout lire
+              </button>
+            )}
+          </div>
+          
+          <div style={{ maxHeight: '300px', overflowY: 'auto' }}>
+            {error && <p className="form-error" style={{ padding: '1rem', color: 'red' }}>{error}</p>}
+            {items.length === 0 && !error && <p className="muted" style={{ padding: '1rem', color: '#6b7280' }}>Aucune notification.</p>}
+            
+            <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+              {items.map((item) => (
+                <li key={item.id} style={{ padding: '1rem', borderBottom: '1px solid #f3f4f6', background: item.read_at ? 'white' : '#f0fdfa' }}>
+                  <strong style={{ display: 'block', fontSize: '0.9rem', marginBottom: '0.25rem', color: '#111827' }}>{item.title}</strong>
+                  <p style={{ margin: 0, fontSize: '0.85rem', color: '#4b5563' }}>{item.message}</p>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '0.5rem' }}>
+                    <time style={{ fontSize: '0.75rem', color: '#9ca3af' }}>{new Date(item.created_at).toLocaleString()}</time>
+                    {!item.read_at && (
+                      <button className="text-button" type="button" onClick={() => markRead(item.id)} style={{ fontSize: '0.75rem', color: '#0f766e', background: 'none', border: 'none', cursor: 'pointer' }}>
+                        Marquer comme lue
+                      </button>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

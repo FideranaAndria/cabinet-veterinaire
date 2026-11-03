@@ -19,7 +19,7 @@ const orderSchema = z.object({
   supplier_id: z.coerce.number().int().positive(), order_number: z.string().trim().min(1).max(80),
   ordered_at: z.string().date(), expected_at: z.string().date().nullable().optional(),
   notes: z.string().trim().max(5000).nullable().optional(),
-  lines: z.array(z.object({ product_id: z.coerce.number().int().positive(), quantity_ordered: z.coerce.number().int().positive(), unit_cost: z.coerce.number().min(0).max(1000000) }).strict()).min(1).max(100),
+  lines: z.array(z.object({ product_id: z.coerce.number().int().positive(), quantity_ordered: z.coerce.number().int().positive(), unit_cost: z.coerce.number().int().min(0).max(4700000000) }).strict()).min(1).max(100),
 }).strict();
 const receiveSchema = z.object({
   lines: z.array(z.object({ purchase_order_line_id: z.coerce.number().int().positive(), quantity: z.coerce.number().int().positive(), lot_number: z.string().trim().min(1).max(120), expires_on: z.string().date().nullable().optional() }).strict()).min(1).max(100),

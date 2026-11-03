@@ -16,17 +16,29 @@ import InvoiceDetailPage from './pages/InvoiceDetailPage.jsx';
 import ServicePricesPage from './pages/ServicePricesPage.jsx';
 import { http } from './api/http.js';
 import ProductsPage from './pages/ProductsPage.jsx';
+import { formatMoney } from './utils/currency.js';
+import {
+  Boxes,
+  CalendarDays,
+  ClipboardList,
+  LayoutDashboard,
+  PawPrint,
+  ReceiptText,
+  Stethoscope,
+  Tags,
+  UsersRound,
+} from 'lucide-react';
 
 const navigation = [
-  { to: '/', label: 'Tableau de bord', icon: '◫', end: true },
-  { to: '/clients', label: 'Clients', icon: '♧', permission: 'clients.read' },
-  { to: '/animals', label: 'Animaux', icon: '⌑', permission: 'animals.read' },
-  { to: '/appointments', label: 'Rendez-vous', icon: '▦', permission: 'appointments.read' },
-  { to: '/invoices', label: 'Factures & Impayés', icon: '€', permission: 'invoices.read' },
-  { to: '/invoices/services/prices', label: 'Tarifs', icon: 'T', permission: 'invoices.read' },
-  { to: '/records/products', label: 'Produits et stock', icon: 'P', permission: 'products.read' },
-  { to: '/records/staff', label: 'Personnel', icon: 'E', permission: 'staff.read' },
-  { to: '/records/audit', label: 'Journal', icon: 'J', permission: 'audit.read' },
+  { to: '/', label: 'Tableau de bord', icon: LayoutDashboard, end: true },
+  { to: '/clients', label: 'Clients', icon: UsersRound, permission: 'clients.read' },
+  { to: '/animals', label: 'Animaux', icon: PawPrint, permission: 'animals.read' },
+  { to: '/appointments', label: 'Rendez-vous', icon: CalendarDays, permission: 'appointments.read' },
+  { to: '/invoices', label: 'Factures & Impayés', icon: ReceiptText, permission: 'invoices.read' },
+  { to: '/invoices/services/prices', label: 'Tarifs', icon: Tags, permission: 'invoices.read' },
+  { to: '/records/products', label: 'Produits et stock', icon: Boxes, permission: 'products.read' },
+  { to: '/records/staff', label: 'Personnel', icon: Stethoscope, permission: 'staff.read' },
+  { to: '/records/audit', label: 'Journal', icon: ClipboardList, permission: 'audit.read' },
 ];
 
 function ProtectedLayout() {
@@ -44,8 +56,11 @@ function ProtectedLayout() {
         <p className="nav-caption">ESPACE CLINIQUE</p>
         <nav aria-label="Navigation principale">
           {navigation.filter((item) => !item.permission || hasPermission(item.permission)).map((item) => (
-            <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => `nav-link${isActive ? ' active' : ''}`}>
-              <span className="nav-icon" aria-hidden="true">{item.icon}</span>{item.label}
+            <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => {
+              const isTariffPage = item.to === '/invoices' && location.pathname.startsWith('/invoices/services/prices');
+              return `nav-link${isActive && !isTariffPage ? ' active' : ''}`;
+            }}>
+              <item.icon className="nav-icon" aria-hidden="true" />{item.label}
             </NavLink>
           ))}
         </nav>
@@ -54,16 +69,48 @@ function ProtectedLayout() {
           <span><strong>{user?.firstName} {user?.lastName}</strong><small>{user?.roles?.join(', ') || 'Utilisateur'}</small></span>
         </div>
       </aside>
-      <main className="main-content">
-        <header className="topbar">
-          <span>Gestion vétérinaire</span>
-          <div className="topbar-actions">
-            <Link className="text-button" to="/settings/password">Mot de passe</Link>
-            <button className="text-button" type="button" onClick={logout}>Déconnexion</button>
-          </div>
-        </header>
-        <div className="page-content"><Outlet /></div>
-        {hasPermission('notifications.read') && <NotificationsMenu />}
+      
+      <main className="main-content" style={{ position: 'relative' }}>
+        
+        {/* LA BARRE BLANCHE DU HAUT */}
+        <div style={{ 
+          height: '64px', 
+          borderBottom: '1px solid #e5e7eb', 
+          background: '#ffffff',
+          width: '100%',
+          display: 'flex',
+          alignItems: 'center',
+          paddingLeft: '2rem'
+        }}>
+          <span style={{ color: '#6b7280', fontSize: '0.875rem' }}>Gestion vétérinaire</span>
+        </div>
+
+        {/* LE CONTENEUR DES ACTIONS, FORCÉ EN POSITION ABSOLUE EN HAUT À DROITE */}
+        <div style={{ 
+          position: 'absolute', 
+          top: 0, 
+          right: '2rem', 
+          height: '64px', 
+          display: 'flex', 
+          alignItems: 'center', 
+          gap: '1.5rem' 
+        }}>
+          {hasPermission('notifications.read') && <NotificationsMenu />}
+          
+          <Link to="/settings/password" style={{ textDecoration: 'none', color: '#4b5563', fontSize: '0.875rem' }}>
+            Mot de passe
+          </Link>
+          
+          <button onClick={logout} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#4b5563', fontSize: '0.875rem' }}>
+            Déconnexion
+          </button>
+        </div>
+        
+        {/* LE CONTENU DE LA PAGE */}
+        <div className="page-content" style={{ padding: '2rem' }}>
+          <Outlet />
+        </div>
+        
       </main>
     </div>
   );
@@ -76,7 +123,6 @@ function PermissionRoute({ permission, children }) {
 }
 
 function DashboardPage() {
-  // Récupération de l'utilisateur AVANT les hooks conditionnels pour éviter le warning
   const { user, hasPermission } = useAuth(); 
   const [indicators, setIndicators] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -90,7 +136,7 @@ function DashboardPage() {
       .then(({ data }) => setIndicators(data.data))
       .catch(() => setIndicators(null))
       .finally(() => setLoading(false));
-  }, [hasPermission]); // Ajout de la dépendance pour être propre
+  }, [hasPermission]);
 
   if (loading) return <p className="muted">Chargement des indicateurs...</p>;
 
@@ -151,10 +197,10 @@ function DashboardPage() {
             <div>
               <p style={{ margin: 0, fontSize: '0.875rem', color: '#6b7280', fontWeight: 500 }}>Impayés en cours</p>
               <h2 style={{ margin: '0.5rem 0 0 0', fontSize: '2rem', color: '#111827' }}>
-                {totalImpaye.toFixed(2)} €
+                {formatMoney(totalImpaye)}
               </h2>
             </div>
-            <div style={{ background: '#fee2e2', color: '#b91c1c', padding: '0.75rem', borderRadius: '8px' }}>€</div>
+            <div style={{ background: '#fee2e2', color: '#b91c1c', padding: '0.75rem', borderRadius: '8px' }}>Ar</div>
           </div>
           <div style={{ marginTop: '1rem', fontSize: '0.875rem', color: '#6b7280' }}>
             <strong style={{ color: '#b91c1c' }}>{stats.outstanding_invoices}</strong> factures à relancer

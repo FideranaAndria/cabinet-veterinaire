@@ -75,8 +75,9 @@ export async function createConsultation(request, response) {
     );
     const appointment = appointments[0];
     if (!appointment) throw new HttpError(404, 'Rendez-vous introuvable.');
-    if (appointment.status !== 'EN_COURS') throw new HttpError(409, 'Démarrez le rendez-vous avant de saisir la consultation.');
-
+   if (!['EN_COURS', 'REALISE'].includes(appointment.status)) {
+  throw new HttpError(409, 'Le rendez-vous doit être en cours ou réalisé pour être facturé.');
+}
     const [result] = await connection.execute(
       `INSERT INTO consultations
        (appointment_id, client_id, animal_id, veterinarian_id, consulted_at, reason, clinical_exam,

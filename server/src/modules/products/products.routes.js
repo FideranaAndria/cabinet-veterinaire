@@ -20,8 +20,8 @@ const productFields = {
   category: z.string().trim().min(1).max(120),
   description: nullableText(5000),
   unit: z.string().trim().min(1).max(40).default('unité'),
-  purchase_price: z.coerce.number().min(0).max(1000000).nullable().optional(),
-  sale_price: z.coerce.number().min(0).max(1000000).nullable().optional(),
+  purchase_price: z.coerce.number().int().min(0).max(4700000000).nullable().optional(),
+  sale_price: z.coerce.number().int().min(0).max(4700000000).nullable().optional(),
   stock_quantity: z.coerce.number().int().min(0).default(0),
   stock_alert_threshold: z.coerce.number().int().min(0).default(0),
   status: z.enum(['active', 'discontinued']).optional().default('active'),
@@ -31,7 +31,7 @@ const updateSchema = z.object(Object.fromEntries(Object.entries(productFields).m
 const stockMovementSchema = z.object({
   movement_type: z.enum(['ENTRY', 'EXIT', 'ADJUSTMENT']),
   quantity: z.coerce.number().int().refine((value) => value !== 0, { message: 'La quantité doit être non nulle.' }),
-  unit_cost: z.coerce.number().min(0).max(1000000).nullable().optional(),
+  unit_cost: z.coerce.number().int().min(0).max(4700000000).nullable().optional(),
   reason: z.string().trim().max(255).nullable().optional(),
 }).strict();
 const listSchema = z.object({

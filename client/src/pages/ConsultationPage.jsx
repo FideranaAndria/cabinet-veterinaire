@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { http } from '../api/http.js';
+import { formatMoney } from '../utils/currency.js';
 
 const emptyConsultation = { 
   clinical_exam: '', temperature_c: '', heart_rate_bpm: '', 
@@ -43,17 +44,30 @@ export default function ConsultationPage() {
     return () => { active = false; };
   }, [id]);
 
+  // Fonction utilitaire pour créer un payload propre
+  function buildConsultationPayload() {
+    return {
+      appointment_id: Number(id),
+      reason: form.reason,
+      clinical_exam: form.clinical_exam || null,
+      temperature_c: form.temperature_c === '' ? null : Number(form.temperature_c),
+      heart_rate_bpm: form.heart_rate_bpm === '' ? null : Number(form.heart_rate_bpm),
+      respiratory_rate_bpm: form.respiratory_rate_bpm === '' ? null : Number(form.respiratory_rate_bpm),
+      weight_kg: form.weight_kg === '' ? null : Number(form.weight_kg),
+      observations: form.observations || null,
+      diagnosis: form.diagnosis || null,
+      recommendations: form.recommendations || null,
+      follow_up_at: form.follow_up_at || null,
+    };
+  }
+
   async function saveConsultation(event) {
     event.preventDefault();
     setSaving(true);
     setError('');
-    const payload = { appointment_id: Number(id), ...form };
-    for (const field of ['temperature_c', 'heart_rate_bpm', 'respiratory_rate_bpm', 'weight_kg']) payload[field] = form[field] === '' ? null : Number(form[field]);
-    payload.follow_up_at = form.follow_up_at || null;
-    for (const field of ['clinical_exam', 'observations', 'diagnosis', 'recommendations']) payload[field] = form[field] || null;
     
     try {
-      await http.post('/consultations', payload);
+      await http.post('/consultations', buildConsultationPayload());
       navigate('/appointments', { replace: true });
     } catch (requestError) {
       setError(requestError.response?.data?.message ?? 'Impossible d’enregistrer la consultation.');
@@ -79,25 +93,24 @@ export default function ConsultationPage() {
     }
     
     setSaving(true);
+    setError('');
     try {
-      // 1. On enregistre d'abord la consultation pour avoir son ID
-      const payload = { appointment_id: Number(id), ...form };
-      for (const field of ['temperature_c', 'heart_rate_bpm', 'respiratory_rate_bpm', 'weight_kg']) payload[field] = form[field] === '' ? null : Number(form[field]);
-      
-      const consultRes = await http.post('/consultations', payload);
+      // 1. On enregistre d'abord la consultation avec le payload propre
+      const consultRes = await http.post('/consultations', buildConsultationPayload());
       const consultationId = consultRes.data.data.id;
 
-            await http.post(`/invoices/from-consultation/${consultationId}`, {
+      // 2. On génère la facture
+      await http.post(`/invoices/from-consultation/${consultationId}`, {
         lines: actesAjoutes.map(acte => ({
           description: acte.label,
           quantity: 1,
-          unit_price: Number(acte.price),   // <--- On force la conversion en nombre
-          vat_rate: Number(acte.vat_rate)   // <--- On force la conversion en nombre
+          unit_price: Number(acte.price),
+          vat_rate: Number(acte.vat_rate) || 0
         }))
       });
 
       alert("Facture générée avec succès !");
-      navigate('/invoices'); // On redirige vers la page des factures
+      navigate('/invoices');
       
     } catch (requestError) {
       setError(requestError.response?.data?.message ?? 'Erreur lors de la génération de la facture.');
@@ -148,7 +161,7 @@ export default function ConsultationPage() {
             >
               <option value="">Sélectionner un acte (Tarif)...</option>
               {tarifs.map(tarif => (
-                <option key={tarif.id} value={tarif.id}>{tarif.label} - {Number(tarif.price).toFixed(2)} €</option>
+                <option key={tarif.id} value={tarif.id}>{tarif.label} - {formatMoney(tarif.price)}</option>
               ))}
             </select>
             <button type="button" onClick={ajouterActe} className="button secondary-button" style={{ padding: '0.5rem 1rem' }}>＋ Ajouter l'acte</button>
@@ -160,7 +173,7 @@ export default function ConsultationPage() {
             ) : (
               <ul style={{ margin: 0, paddingLeft: '1.5rem', color: '#374151' }}>
                 {actesAjoutes.map((acte, index) => (
-                  <li key={index}>{acte.label} - {Number(acte.price).toFixed(2)} €</li>
+                  <li key={index}>{acte.label} - {formatMoney(acte.price)}</li>
                 ))}
               </ul>
             )}
@@ -169,7 +182,7 @@ export default function ConsultationPage() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div>
               <span style={{ fontSize: '0.875rem', color: '#6b7280' }}>Total estimé : </span>
-              <strong style={{ fontSize: '1.25rem', color: '#111827' }}>{totalEstime.toFixed(2)} €</strong>
+              <strong style={{ fontSize: '1.25rem', color: '#111827' }}>{formatMoney(totalEstime)}</strong>
             </div>
             <button type="button" className="button primary-button" style={{ background: '#0f766e' }} onClick={genererFacture} disabled={saving}>
               {saving ? 'Génération...' : '💰 Générer la facture'}
