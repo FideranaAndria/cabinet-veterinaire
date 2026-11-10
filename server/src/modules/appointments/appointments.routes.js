@@ -25,11 +25,15 @@ const updateSchema = z.object(updateFields).strict()
   .refine((data) => Object.keys(data).length > 0, { message: 'Au moins un champ doit être modifié.' })
   .refine((data) => !(data.starts_at && !data.ends_at) && !(!data.starts_at && data.ends_at), { message: 'Le début et la fin doivent être modifiés ensemble.' })
   .refine((data) => !data.starts_at || validInterval(data), { message: 'La fin doit être postérieure au début.', path: ['ends_at'] });
-const statusSchema = z.object({ status: z.enum(['PLANIFIE', 'CONFIRME', 'EN_COURS', 'REALISE', 'ANNULE', 'REPORTE']) }).strict();
+
+// CORRECTION : Ajout de NO_SHOW
+const statusSchema = z.object({ status: z.enum(['PLANIFIE', 'CONFIRME', 'EN_COURS', 'REALISE', 'ANNULE', 'REPORTE', 'NO_SHOW']) }).strict();
+
+// CORRECTION : Ajout de NO_SHOW dans le filtre
 const listSchema = z.object({
   from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-  status: z.enum(['PLANIFIE', 'CONFIRME', 'EN_COURS', 'REALISE', 'ANNULE', 'REPORTE']).optional(),
+  status: z.enum(['PLANIFIE', 'CONFIRME', 'EN_COURS', 'REALISE', 'ANNULE', 'REPORTE', 'NO_SHOW']).optional(),
   veterinarian_id: z.coerce.number().int().positive().optional(),
   search: z.string().trim().max(120).optional().default(''),
   page: z.coerce.number().int().min(1).default(1),

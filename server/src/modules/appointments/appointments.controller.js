@@ -1,7 +1,8 @@
 import { pool } from '../../db/pool.js';
 import { HttpError } from '../../utils/http-error.js';
 
-const busyStatuses = ['PLANIFIE', 'CONFIRME', 'EN_COURS'];
+// CORRECTION : Ajout de REPORTE dans les statuts modifiables
+const busyStatuses = ['PLANIFIE', 'CONFIRME', 'EN_COURS', 'REPORTE'];
 
 function sqlDateTime(value) {
   return value.replace('T', ' ') + ':00';
@@ -181,7 +182,11 @@ export async function updateAppointment(request, response) {
     const [rows] = await connection.execute('SELECT * FROM appointments WHERE id = ? FOR UPDATE', [id]);
     const current = rows[0];
     if (!current) throw new HttpError(404, 'Rendez-vous introuvable.');
-    if (!busyStatuses.includes(current.status)) throw new HttpError(409, 'Un rendez-vous terminé ou annulé ne peut plus être modifié.');
+    
+    // CORRECTION : On autorise la modification si le statut est dans busyStatuses (qui inclut REPORTE)
+    if (!busyStatuses.includes(current.status)) {
+      throw new HttpError(409, 'Un rendez-vous terminé ou annulé ne peut plus être modifié.');
+    }
 
     const appointment = {
       client_id: request.body.client_id ?? current.client_id,
@@ -219,15 +224,20 @@ export async function updateAppointmentStatus(request, response) {
   await inTransaction(async (connection) => {
     const [rows] = await connection.execute('SELECT status FROM appointments WHERE id = ? FOR UPDATE', [id]);
     if (rows.length === 0) throw new HttpError(404, 'Rendez-vous introuvable.');
+    
     const transitions = {
-      PLANIFIE: ['CONFIRME', 'ANNULE', 'REPORTE'],
-      CONFIRME: ['EN_COURS', 'ANNULE', 'REPORTE'],
-      EN_COURS: ['ANNULE'],
-      REPORTE: ['PLANIFIE', 'ANNULE'],
+      PLANIFIE: ['CONFIRME', 'ANNULE', 'REPORTE', 'NO_SHOW'],
+      CONFIRME: ['EN_COURS', 'ANNULE', 'REPORTE', 'NO_SHOW'],
+      EN_COURS: ['REALISE', 'ANNULE', 'NO_SHOW'],
       REALISE: [],
       ANNULE: [],
+      REPORTE: ['PLANIFIE', 'CONFIRME'],
+      NO_SHOW: [],
     };
-    if (!transitions[rows[0].status].includes(status)) throw new HttpError(409, 'Cette transition de statut est interdite.');
+    
+    if (!transitions[rows[0].status].includes(status)) {
+      throw new HttpError(409, `Transition ${rows[0].status} → ${status} interdite.`);
+    }
     await connection.execute('UPDATE appointments SET status = ? WHERE id = ?', [status, id]);
   });
   response.json({ success: true, data: await findAppointment(id) });

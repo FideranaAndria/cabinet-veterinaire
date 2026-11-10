@@ -2,15 +2,14 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { http } from '../api/http.js';
 import { useAuth } from '../auth/AuthContext.jsx';
+import { X } from 'lucide-react';
 
 function localDateTime(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}T${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
-
 function localDate(date = new Date()) {
   return localDateTime(date).slice(0, 10);
 }
-
 const blankItem = () => ({ medication_name: '', dosage: '', route: '', posology: '', duration_days: '', quantity: '', instructions: '' });
 
 export default function AnimalDetailPage() {
@@ -23,17 +22,23 @@ export default function AnimalDetailPage() {
   const canCreateActs = hasPermission('medical_acts.create');
   const canCreatePrescriptions = hasPermission('prescriptions.create');
   const canCreateVaccinations = hasPermission('vaccinations.create');
+
   const [animal, setAnimal] = useState(null);
   const [consultations, setConsultations] = useState([]);
   const [acts, setActs] = useState([]);
   const [prescriptions, setPrescriptions] = useState([]);
   const [vaccinations, setVaccinations] = useState([]);
+  const [products, setProducts] = useState([]);
   const [recordType, setRecordType] = useState('');
   const [recordError, setRecordError] = useState('');
   const [recordSaving, setRecordSaving] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [form, setForm] = useState(null);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    http.get('/products', { params: { pageSize: 100 } }).then(({ data }) => setProducts(data.data || [])).catch(() => {});
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -111,37 +116,140 @@ export default function AnimalDetailPage() {
     }
   }
 
-  if (error) return <p className="form-error" role="alert">{error}</p>;
-  if (!animal) return <p className="muted">Chargement de la fiche…</p>;
+  if (error) return <p style={{ color: '#dc2626', padding: '2rem' }}>{error}</p>;
+  if (!animal) return <p style={{ color: '#6b7280', padding: '2rem' }}>Chargement de la fiche…</p>;
 
   return (
-    <section>
-      <p className="eyebrow"><Link to="/animals">ANIMAUX</Link> · FICHE MÉDICALE</p>
-      <div className="page-heading records-heading"><div><h1>{animal.name}</h1><p className="muted">{animal.species}{animal.breed ? ` · ${animal.breed}` : ''}</p></div><Link className="button secondary-button" to="/animals">Retour à la liste</Link></div>
-      <div className="detail-grid">
-        <section className="detail-section"><h2>Informations générales</h2><dl><dt>Sexe</dt><dd>{animal.sex || '—'}</dd><dt>Date de naissance</dt><dd>{animal.date_of_birth ? new Date(animal.date_of_birth).toLocaleDateString('fr-FR') : '—'}</dd><dt>Poids</dt><dd>{animal.weight_kg ? `${animal.weight_kg} kg` : '—'}</dd><dt>Puce</dt><dd>{animal.microchip_number || '—'}</dd><dt>Tatouage</dt><dd>{animal.tattoo_number || '—'}</dd><dt>I-CAD</dt><dd>{animal.icad_number || '—'}</dd><dt>Couleur</dt><dd>{animal.color || '—'}</dd></dl></section>
-        <section className="detail-section"><h2>Propriétaire(s)</h2>{animal.owners.length ? <ul className="linked-record-list">{animal.owners.map((owner) => <li key={owner.id}><Link to={`/clients/${owner.id}`}><strong>{owner.firstName} {owner.lastName}</strong><span>{owner.clientNumber}</span></Link></li>)}</ul> : <p className="muted">Aucun propriétaire actif associé.</p>}</section>
-        <section className="detail-section"><h2>Suivi médical</h2><dl><dt>Antécédents</dt><dd>{animal.medical_history || '—'}</dd><dt>Allergies</dt><dd>{animal.allergies || '—'}</dd><dt>Pathologies</dt><dd>{animal.pathologies || '—'}</dd><dt>Traitements</dt><dd>{animal.current_treatments || '—'}</dd></dl></section>
-      </div>
-      {canReadConsultations && <section className="detail-section medical-timeline"><h2>Historique des consultations</h2>{consultations.length ? <ol>{consultations.map((consultation) => <li key={consultation.id}><time>{new Date(consultation.consulted_at).toLocaleString('fr-FR')}</time><strong>{consultation.reason}</strong><p>{consultation.diagnosis || consultation.observations || 'Compte rendu enregistré'}</p><small>Dr {consultation.veterinarian_first_name} {consultation.veterinarian_last_name}</small></li>)}</ol> : <p className="muted">Aucune consultation enregistrée.</p>}</section>}
-      {(canReadActs || canReadPrescriptions || canReadVaccinations) && <section className="detail-section medical-records-section">
-        <div className="record-form-heading"><div><h2>Actes, ordonnances et vaccinations</h2><p className="muted">Les nouveaux éléments sont rattachés à une consultation existante.</p></div><div className="record-quick-actions">{canCreateActs && <button className="button secondary-button" type="button" onClick={() => openRecord('act')}>＋ Acte</button>}{canCreatePrescriptions && <button className="button secondary-button" type="button" onClick={() => openRecord('prescription')}>＋ Ordonnance</button>}{canCreateVaccinations && <button className="button secondary-button" type="button" onClick={() => openRecord('vaccination')}>＋ Vaccination</button>}</div></div>
-        {recordType && form && <form className="record-inline-form" onSubmit={saveRecord}>
-          <div className="record-form-heading"><h3>{recordType === 'act' ? 'Nouvel acte médical ou chirurgical' : recordType === 'prescription' ? 'Nouvelle ordonnance' : 'Nouvelle vaccination'}</h3><button className="icon-button" type="button" aria-label="Fermer le formulaire" onClick={() => setRecordType('')}>×</button></div>
-          <label>Consultation associée<select required value={form.consultation_id} onChange={(event) => setForm({ ...form, consultation_id: event.target.value })}><option value="">Choisir une consultation</option>{consultations.map((consultation) => <option key={consultation.id} value={consultation.id}>{new Date(consultation.consulted_at).toLocaleDateString('fr-FR')} · {consultation.reason}</option>)}</select></label>
-          {recordType === 'act' && <div className="form-grid"><label>Type<select value={form.act_type} onChange={(event) => setForm({ ...form, act_type: event.target.value })}><option value="medical">Acte médical</option><option value="surgical">Acte chirurgical</option></select></label><label>Intitulé<input required maxLength={180} value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} /></label><label>Date<input type="datetime-local" value={form.performed_at} onChange={(event) => setForm({ ...form, performed_at: event.target.value })} /></label><label>Suivi<input type="datetime-local" value={form.follow_up_at} onChange={(event) => setForm({ ...form, follow_up_at: event.target.value })} /></label>{[['description', 'Description'], ['anesthesia_protocol', 'Anesthésie / protocole'], ['materials_used', 'Matériel utilisé'], ['complications', 'Complications'], ['report', 'Compte rendu']].map(([field, label]) => <label className="field-wide" key={field}>{label}<textarea rows="2" maxLength={10000} value={form[field]} onChange={(event) => setForm({ ...form, [field]: event.target.value })} /></label>)}</div>}
-          {recordType === 'prescription' && <><div className="form-grid"><label>Valable jusqu’au<input type="date" value={form.valid_until} onChange={(event) => setForm({ ...form, valid_until: event.target.value })} /></label><label>Renouvellements<input type="number" min="0" max="12" value={form.renewals_allowed} onChange={(event) => setForm({ ...form, renewals_allowed: event.target.value })} /></label><label className="field-wide">Observations<textarea rows="2" maxLength={5000} value={form.observations} onChange={(event) => setForm({ ...form, observations: event.target.value })} /></label></div><div className="prescription-item-list">{form.items.map((item, index) => <div className="prescription-item" key={index}><div className="record-form-heading"><h3>Médicament {index + 1}</h3>{form.items.length > 1 && <button className="text-button danger-text" type="button" onClick={() => setForm({ ...form, items: form.items.filter((_, itemIndex) => itemIndex !== index) })}>Retirer</button>}</div><div className="form-grid"><label>Médicament<input required maxLength={180} value={item.medication_name} onChange={(event) => setForm({ ...form, items: form.items.map((current, itemIndex) => itemIndex === index ? { ...current, medication_name: event.target.value } : current) })} /></label><label>Dosage<input required maxLength={160} value={item.dosage} onChange={(event) => setForm({ ...form, items: form.items.map((current, itemIndex) => itemIndex === index ? { ...current, dosage: event.target.value } : current) })} /></label><label>Voie<input maxLength={80} value={item.route} onChange={(event) => setForm({ ...form, items: form.items.map((current, itemIndex) => itemIndex === index ? { ...current, route: event.target.value } : current) })} /></label><label>Posologie<input required maxLength={500} value={item.posology} onChange={(event) => setForm({ ...form, items: form.items.map((current, itemIndex) => itemIndex === index ? { ...current, posology: event.target.value } : current) })} /></label><label>Durée (jours)<input type="number" min="1" max="3650" value={item.duration_days} onChange={(event) => setForm({ ...form, items: form.items.map((current, itemIndex) => itemIndex === index ? { ...current, duration_days: event.target.value } : current) })} /></label><label>Quantité<input type="number" min="0.01" step="0.01" value={item.quantity} onChange={(event) => setForm({ ...form, items: form.items.map((current, itemIndex) => itemIndex === index ? { ...current, quantity: event.target.value } : current) })} /></label><label className="field-wide">Instructions<textarea rows="2" maxLength={3000} value={item.instructions} onChange={(event) => setForm({ ...form, items: form.items.map((current, itemIndex) => itemIndex === index ? { ...current, instructions: event.target.value } : current) })} /></label></div></div>)}</div><button className="text-button" type="button" onClick={() => setForm({ ...form, items: [...form.items, blankItem()] })}>＋ Ajouter un médicament</button></>}
-          {recordType === 'vaccination' && <div className="form-grid"><label>Vaccin<input required maxLength={160} value={form.vaccine_type} onChange={(event) => setForm({ ...form, vaccine_type: event.target.value })} /></label><label>Date d’injection<input type="date" required value={form.administered_at} onChange={(event) => setForm({ ...form, administered_at: event.target.value })} /></label><label>Numéro de lot<input maxLength={80} value={form.batch_number} onChange={(event) => setForm({ ...form, batch_number: event.target.value })} /></label><label>Prochain rappel<input type="date" value={form.next_due_at} onChange={(event) => setForm({ ...form, next_due_at: event.target.value })} /></label><label className="field-wide">Réaction éventuelle<textarea rows="2" maxLength={5000} value={form.reaction} onChange={(event) => setForm({ ...form, reaction: event.target.value })} /></label><label className="field-wide">Référence certificat<input maxLength={255} value={form.certificate_reference} onChange={(event) => setForm({ ...form, certificate_reference: event.target.value })} /></label></div>}
-          {recordError && <p className="form-error" role="alert">{recordError}</p>}
-          <div className="form-actions"><button className="button secondary-button" type="button" onClick={() => setRecordType('')}>Annuler</button><button className="button primary-button" type="submit" disabled={recordSaving || !form.consultation_id}>{recordSaving ? 'Enregistrement…' : 'Enregistrer'}</button></div>
-          {consultations.length === 0 && <p className="muted">Enregistrez d’abord une consultation pour pouvoir rattacher un acte, une ordonnance ou une vaccination.</p>}
-        </form>}
-        <div className="medical-record-grid">
-          {canReadActs && <div className="medical-record-column"><h3>Actes ({acts.length})</h3>{acts.map((act) => <article key={act.id}><span className="status-badge">{act.act_type === 'surgical' ? 'Chirurgical' : 'Médical'}</span><strong>{act.title}</strong><small>{new Date(act.performed_at).toLocaleDateString('fr-FR')}</small></article>)}{acts.length === 0 && <p className="muted">Aucun acte.</p>}</div>}
-          {canReadPrescriptions && <div className="medical-record-column"><h3>Ordonnances ({prescriptions.length})</h3>{prescriptions.map((prescription) => <article key={prescription.id}><strong>{prescription.medications || 'Ordonnance'}</strong><small>{new Date(prescription.issued_at).toLocaleDateString('fr-FR')} · {prescription.status === 'active' ? 'Active' : prescription.status}</small>{prescription.valid_until && <small>Valable jusqu’au {new Date(prescription.valid_until).toLocaleDateString('fr-FR')}</small>}</article>)}{prescriptions.length === 0 && <p className="muted">Aucune ordonnance.</p>}</div>}
-          {canReadVaccinations && <div className="medical-record-column"><h3>Vaccinations ({vaccinations.length})</h3>{vaccinations.map((vaccination) => <article key={vaccination.id}><strong>{vaccination.vaccine_type}</strong><small>{new Date(vaccination.administered_at).toLocaleDateString('fr-FR')}{vaccination.batch_number ? ` · Lot ${vaccination.batch_number}` : ''}</small>{vaccination.next_due_at && <small>Rappel : {new Date(vaccination.next_due_at).toLocaleDateString('fr-FR')}</small>}</article>)}{vaccinations.length === 0 && <p className="muted">Aucune vaccination.</p>}</div>}
+    <div style={{ background: '#f9fafb', minHeight: '100vh', padding: '2rem' }}>
+      {/* HEADER */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
+        <div>
+          <p style={{ margin: 0, fontSize: '0.75rem', fontWeight: 600, color: '#0f766e', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            <Link to="/animals" style={{ color: 'inherit', textDecoration: 'none' }}>ANIMAUX</Link> · FICHE MÉDICALE
+          </p>
+          <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 700, color: '#111827' }}>{animal.name}</h1>
+          <p style={{ margin: 0, color: '#6b7280', fontSize: '0.875rem' }}>{animal.species}{animal.breed ? ` · ${animal.breed}` : ''}</p>
         </div>
-      </section>}
-    </section>
+        <Link to="/animals" style={{ padding: '0.6rem 1.2rem', borderRadius: '8px', border: '1px solid #d1d5db', background: 'white', color: '#4b5563', textDecoration: 'none', fontWeight: 500 }}>Retour à la liste</Link>
+      </div>
+
+      {/* CARTES D'INFOS */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1.5rem', marginBottom: '1.5rem' }}>
+        <section style={{ background: '#fff', padding: '2rem', borderRadius: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #f3f4f6' }}>
+          <h2 style={{ margin: '0 0 1rem 0', fontSize: '1.25rem', fontWeight: 600, color: '#111827' }}>Informations générales</h2>
+          <dl style={{ display: 'grid', gridTemplateColumns: '100px 1fr', gap: '0.5rem', margin: 0, fontSize: '0.875rem' }}>
+            <dt style={{ color: '#6b7280' }}>Sexe</dt><dd style={{ margin: 0, color: '#111827' }}>{animal.sex || '—'}</dd>
+            <dt style={{ color: '#6b7280' }}>Naissance</dt><dd style={{ margin: 0, color: '#111827' }}>{animal.date_of_birth ? new Date(animal.date_of_birth).toLocaleDateString('fr-FR') : '—'}</dd>
+            <dt style={{ color: '#6b7280' }}>Poids</dt><dd style={{ margin: 0, color: '#111827' }}>{animal.weight_kg ? `${animal.weight_kg} kg` : '—'}</dd>
+            <dt style={{ color: '#6b7280' }}>Puce</dt><dd style={{ margin: 0, color: '#111827' }}>{animal.microchip_number || '—'}</dd>
+          </dl>
+        </section>
+        
+        <section style={{ background: '#fff', padding: '2rem', borderRadius: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #f3f4f6' }}>
+          <h2 style={{ margin: '0 0 1rem 0', fontSize: '1.25rem', fontWeight: 600, color: '#111827' }}>Propriétaire(s)</h2>
+          {animal.owners.length ? <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>{animal.owners.map((owner) => <li key={owner.id}><Link to={`/clients/${owner.id}`} style={{ display: 'block', padding: '0.75rem', background: '#f9fafb', borderRadius: '8px', textDecoration: 'none', color: 'inherit' }}><strong>{owner.firstName} {owner.lastName}</strong><span style={{ display: 'block', fontSize: '0.75rem', color: '#6b7280' }}>{owner.clientNumber}</span></Link></li>)}</ul> : <p style={{ color: '#6b7280', fontSize: '0.875rem' }}>Aucun propriétaire.</p>}
+        </section>
+
+        <section style={{ background: '#fff', padding: '2rem', borderRadius: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #f3f4f6' }}>
+          <h2 style={{ margin: '0 0 1rem 0', fontSize: '1.25rem', fontWeight: 600, color: '#111827' }}>Suivi médical</h2>
+          <dl style={{ display: 'grid', gridTemplateColumns: '100px 1fr', gap: '0.5rem', margin: 0, fontSize: '0.875rem' }}>
+            <dt style={{ color: '#6b7280' }}>Antécédents</dt><dd style={{ margin: 0, color: '#111827' }}>{animal.medical_history || '—'}</dd>
+            <dt style={{ color: '#6b7280' }}>Allergies</dt><dd style={{ margin: 0, color: '#111827' }}>{animal.allergies || '—'}</dd>
+            <dt style={{ color: '#6b7280' }}>Pathologies</dt><dd style={{ margin: 0, color: '#111827' }}>{animal.pathologies || '—'}</dd>
+          </dl>
+        </section>
+      </div>
+
+      {/* HISTORIQUE CONSULTATIONS */}
+      {canReadConsultations && (
+        <section style={{ background: '#fff', padding: '2rem', borderRadius: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #f3f4f6', marginBottom: '1.5rem' }}>
+          <h2 style={{ margin: '0 0 1.5rem 0', fontSize: '1.25rem', fontWeight: 600, color: '#111827' }}>Historique des consultations</h2>
+          {consultations.length ? (
+            <ol style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              {consultations.map((c) => (
+                <li key={c.id} style={{ padding: '1rem', background: '#f9fafb', borderRadius: '8px', border: '1px solid #e5e7eb' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+                    <strong style={{ color: '#111827' }}>{c.reason}</strong>
+                    <time style={{ fontSize: '0.75rem', color: '#6b7280' }}>{new Date(c.consulted_at).toLocaleString('fr-FR')}</time>
+                  </div>
+                  <p style={{ margin: '0 0 0.5rem 0', fontSize: '0.875rem', color: '#4b5563' }}>{c.diagnosis || c.observations || 'Compte rendu enregistré'}</p>
+                  <small style={{ color: '#9ca3af' }}>Dr {c.veterinarian_first_name} {c.veterinarian_last_name}</small>
+                </li>
+              ))}
+            </ol>
+          ) : <p style={{ color: '#6b7280', fontSize: '0.875rem' }}>Aucune consultation enregistrée.</p>}
+        </section>
+      )}
+
+      {/* ACTES, ORDONNANCES, VACCINS */}
+      {(canReadActs || canReadPrescriptions || canReadVaccinations) && (
+        <section style={{ background: '#fff', padding: '2rem', borderRadius: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #f3f4f6' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
+            <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 600, color: '#111827' }}>Actes, ordonnances et vaccinations</h2>
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              {canCreateActs && <button style={{ padding: '0.5rem 1rem', borderRadius: '8px', border: '1px solid #d1d5db', background: 'white', color: '#4b5563', fontWeight: 500, cursor: 'pointer' }} type="button" onClick={() => openRecord('act')}>＋ Acte</button>}
+              {canCreatePrescriptions && <button style={{ padding: '0.5rem 1rem', borderRadius: '8px', border: '1px solid #d1d5db', background: 'white', color: '#4b5563', fontWeight: 500, cursor: 'pointer' }} type="button" onClick={() => openRecord('prescription')}>＋ Ordonnance</button>}
+              {canCreateVaccinations && <button style={{ padding: '0.5rem 1rem', borderRadius: '8px', border: '1px solid #d1d5db', background: 'white', color: '#4b5563', fontWeight: 500, cursor: 'pointer' }} type="button" onClick={() => openRecord('vaccination')}>＋ Vaccination</button>}
+            </div>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '1.5rem' }}>
+            {canReadActs && <div><h3 style={{ fontSize: '1rem', color: '#111827', marginBottom: '1rem' }}>Actes ({acts.length})</h3>{acts.map((a) => <article key={a.id} style={{ background: '#f9fafb', padding: '1rem', borderRadius: '8px', border: '1px solid #e5e7eb', marginBottom: '0.5rem' }}><span style={{ fontSize: '0.75rem', background: '#dbeafe', color: '#1e40af', padding: '0.2rem 0.5rem', borderRadius: '4px', marginBottom: '0.5rem', display: 'inline-block' }}>{a.act_type === 'surgical' ? 'Chirurgical' : 'Médical'}</span><strong style={{ display: 'block', color: '#111827' }}>{a.title}</strong><small style={{ color: '#6b7280' }}>{new Date(a.performed_at).toLocaleDateString('fr-FR')}</small></article>)}{acts.length === 0 && <p style={{ color: '#6b7280', fontSize: '0.875rem' }}>Aucun acte.</p>}</div>}
+            
+            {canReadPrescriptions && <div><h3 style={{ fontSize: '1rem', color: '#111827', marginBottom: '1rem' }}>Ordonnances ({prescriptions.length})</h3>{prescriptions.map((p) => <article key={p.id} style={{ background: '#f9fafb', padding: '1rem', borderRadius: '8px', border: '1px solid #e5e7eb', marginBottom: '0.5rem' }}><strong style={{ display: 'block', color: '#111827' }}>{p.medications || 'Ordonnance'}</strong><small style={{ color: '#6b7280' }}>{new Date(p.issued_at).toLocaleDateString('fr-FR')} · {p.status === 'active' ? 'Active' : p.status}</small>{p.status === 'active' && <Link to={`/invoices?action=create&client_id=${animal.owners[0]?.id}&animal_id=${animal.id}`} style={{ display: 'inline-block', marginTop: '0.5rem', padding: '0.25rem 0.5rem', background: '#0f766e', color: 'white', fontSize: '0.75rem', borderRadius: '4px', textDecoration: 'none' }}>💰 Facturer</Link>}</article>)}{prescriptions.length === 0 && <p style={{ color: '#6b7280', fontSize: '0.875rem' }}>Aucune ordonnance.</p>}</div>}
+            
+            {canReadVaccinations && <div><h3 style={{ fontSize: '1rem', color: '#111827', marginBottom: '1rem' }}>Vaccinations ({vaccinations.length})</h3>{vaccinations.map((v) => <article key={v.id} style={{ background: '#f9fafb', padding: '1rem', borderRadius: '8px', border: '1px solid #e5e7eb', marginBottom: '0.5rem' }}><strong style={{ display: 'block', color: '#111827' }}>{v.vaccine_type}</strong><small style={{ color: '#6b7280' }}>{new Date(v.administered_at).toLocaleDateString('fr-FR')}</small></article>)}{vaccinations.length === 0 && <p style={{ color: '#6b7280', fontSize: '0.875rem' }}>Aucune vaccination.</p>}</div>}
+          </div>
+        </section>
+      )}
+
+      {/* MODAL D'AJOUT (Acte, Ordonnance, Vaccin) */}
+      {recordType && form && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 1000, display: 'flex', justifyContent: 'center', alignItems: 'flex-start', paddingTop: '2rem', overflowY: 'auto' }}>
+          <div style={{ background: '#fff', width: '100%', maxWidth: '800px', borderRadius: '16px', padding: '2rem', margin: '0 1rem 2rem' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
+              <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 600 }}>{recordType === 'act' ? 'Nouvel acte' : recordType === 'prescription' ? 'Nouvelle ordonnance' : 'Nouvelle vaccination'}</h2>
+              <button onClick={() => setRecordType('')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#6b7280' }}><X size={24} /></button>
+            </div>
+            <form onSubmit={saveRecord}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.875rem', color: '#4b5563', gridColumn: 'span 2' }}>
+                  Consultation associée
+                  <select required value={form.consultation_id} onChange={(e) => setForm({ ...form, consultation_id: e.target.value })} style={{ padding: '0.6rem', borderRadius: '8px', border: '1px solid #d1d5db' }}>
+                    <option value="">Choisir une consultation</option>
+                    {consultations.map((c) => <option key={c.id} value={c.id}>{new Date(c.consulted_at).toLocaleDateString('fr-FR')} · {c.reason}</option>)}
+                  </select>
+                </label>
+                
+                {recordType === 'act' && <>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.875rem', color: '#4b5563' }}>Type<select value={form.act_type} onChange={(e) => setForm({ ...form, act_type: e.target.value })} style={{ padding: '0.6rem', borderRadius: '8px', border: '1px solid #d1d5db' }}><option value="medical">Médical</option><option value="surgical">Chirurgical</option></select></label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.875rem', color: '#4b5563' }}>Intitulé<input required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} style={{ padding: '0.6rem', borderRadius: '8px', border: '1px solid #d1d5db' }} /></label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.875rem', color: '#4b5563', gridColumn: 'span 2' }}>Compte rendu<textarea rows="2" value={form.report} onChange={(e) => setForm({ ...form, report: e.target.value })} style={{ padding: '0.6rem', borderRadius: '8px', border: '1px solid #d1d5db' }} /></label>
+                </>}
+
+                {recordType === 'prescription' && <>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.875rem', color: '#4b5563', gridColumn: 'span 2' }}>Médicament<select required value={form.items[0].medication_name} onChange={(e) => {
+                    const val = e.target.value;
+                    const prod = products.find(p => p.name === val);
+                    setForm({ ...form, items: [{ ...form.items[0], medication_name: val, dosage: prod ? prod.category : form.items[0].dosage }] });
+                  }} style={{ padding: '0.6rem', borderRadius: '8px', border: '1px solid #d1d5db' }}><option value="">-- Choisir --</option>{products.map(p => <option key={p.id} value={p.name}>{p.name} (Stock: {p.stock_quantity})</option>)}</select></label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.875rem', color: '#4b5563', gridColumn: 'span 2' }}>Posologie<input required value={form.items[0].posology} onChange={(e) => setForm({ ...form, items: [{ ...form.items[0], posology: e.target.value }] })} style={{ padding: '0.6rem', borderRadius: '8px', border: '1px solid #d1d5db' }} /></label>
+                </>}
+
+                {recordType === 'vaccination' && <>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.875rem', color: '#4b5563', gridColumn: 'span 2' }}>Vaccin<select required value={form.vaccine_type} onChange={(e) => setForm({ ...form, vaccine_type: e.target.value })} style={{ padding: '0.6rem', borderRadius: '8px', border: '1px solid #d1d5db' }}><option value="">-- Choisir --</option>{products.filter(p => p.category === 'Vaccin').map(p => <option key={p.id} value={p.name}>{p.name}</option>)}<option value="Autre">Autre</option></select></label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontSize: '0.875rem', color: '#4b5563' }}>Date<input type="date" required value={form.administered_at} onChange={(e) => setForm({ ...form, administered_at: e.target.value })} style={{ padding: '0.6rem', borderRadius: '8px', border: '1px solid #d1d5db' }} /></label>
+                </>}
+              </div>
+              {recordError && <p style={{ color: '#dc2626', fontSize: '0.875rem', marginTop: '1rem' }}>{recordError}</p>}
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', marginTop: '2rem' }}>
+                <button type="button" onClick={() => setRecordType('')} style={{ padding: '0.6rem 1.2rem', borderRadius: '8px', border: '1px solid #d1d5db', background: 'white', color: '#4b5563', cursor: 'pointer', fontWeight: 500 }}>Annuler</button>
+                <button type="submit" disabled={recordSaving || !form.consultation_id} style={{ padding: '0.6rem 1.2rem', borderRadius: '8px', border: 'none', background: '#0f766e', color: 'white', cursor: 'pointer', fontWeight: 600 }}>{recordSaving ? 'Enregistrement…' : 'Enregistrer'}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

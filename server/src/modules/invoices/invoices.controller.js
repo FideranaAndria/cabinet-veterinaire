@@ -69,12 +69,10 @@ export async function listInvoices(request, response) {
   const { client_id: clientId, animal_id: animalId, status, start_date, end_date, page, pageSize } = request.query;
   const conditions = [];
   const values = [];
-  
+
   if (clientId) { conditions.push('invoices.client_id = ?'); values.push(clientId); }
   if (animalId) { conditions.push('invoices.animal_id = ?'); values.push(animalId); }
   if (status) { conditions.push('invoices.status = ?'); values.push(status); }
-  
-  // NOUVEAU : Filtre par date
   if (start_date) { conditions.push('invoices.issue_date >= ?'); values.push(start_date); }
   if (end_date) { conditions.push('invoices.issue_date <= ?'); values.push(end_date); }
 
@@ -130,24 +128,53 @@ export async function createInvoice(request, response) {
 
     const invoiceId = result.insertId;
     let totalAmount = 0;
+
     for (const line of lines) {
       const qty = Number(line.quantity ?? 1);
       const unitPrice = Number(line.unit_price ?? 0);
       const vatRate = Number(line.vat_rate ?? 0);
+
       if (!Number.isFinite(qty) || qty <= 0) throw new HttpError(422, 'La quantité de ligne doit être positive.');
       if (!Number.isFinite(unitPrice) || unitPrice < 0) throw new HttpError(422, 'Le prix unitaire est invalide.');
+
       const lineTotal = calculateLineTotal(qty, unitPrice, vatRate);
       totalAmount += lineTotal;
+
       await connection.execute(
         `INSERT INTO invoice_lines (invoice_id, description, quantity, unit_price, vat_rate, line_total)
          VALUES (?, ?, ?, ?, ?, ?)`,
         [invoiceId, String(line.description ?? 'Service').trim() || 'Service', qty, unitPrice, vatRate, lineTotal],
       );
+
+      // --- GESTION DU STOCK POUR LES PRODUITS (RÉSERVATION) ---
+      const [products] = await connection.execute(
+        'SELECT id, stock_quantity FROM products WHERE name = ? AND deleted_at IS NULL LIMIT 1',
+        [line.description]
+      );
+
+      if (products.length > 0) {
+        const product = products[0];
+        if (product.stock_quantity < qty) {
+          throw new HttpError(409, `Stock insuffisant pour ${line.description}. Disponible: ${product.stock_quantity}`);
+        }
+
+        await connection.execute(
+          `INSERT INTO inventory_movements (product_id, movement_type, quantity, reason, performed_by)
+           VALUES (?, 'EXIT', ?, 'Réservation sur facture', ?)`,
+          [product.id, qty, request.auth.id]
+        );
+
+        await connection.execute(
+          'UPDATE products SET stock_quantity = stock_quantity - ? WHERE id = ?',
+          [qty, product.id]
+        );
+      }
     }
+
     totalAmount = money(totalAmount);
     await connection.execute(
       'UPDATE invoices SET total_amount = ?, paid_amount = 0, balance_amount = ?, status = ? WHERE id = ?',
-      [totalAmount, totalAmount, 'SENT', invoiceId], // <--- MODIFIÉ ICI : 'SENT' au lieu de 'DRAFT'
+      [totalAmount, totalAmount, 'SENT', invoiceId],
     );
     await connection.commit();
 
@@ -222,6 +249,36 @@ export async function cancelInvoice(request, response) {
       throw new HttpError(422, 'Facture déjà annulée.');
     }
 
+    // --- RESTAURATION DU STOCK À L'ANNULATION ---
+    const [invoiceLines] = await connection.execute(
+      'SELECT description, quantity FROM invoice_lines WHERE invoice_id = ?',
+      [request.params.id]
+    );
+
+    for (const line of invoiceLines) {
+      const [products] = await connection.execute(
+        'SELECT id FROM products WHERE name = ? AND deleted_at IS NULL LIMIT 1',
+        [line.description]
+      );
+
+      if (products.length > 0) {
+        const product = products[0];
+        const qty = Number(line.quantity);
+
+        await connection.execute(
+          `INSERT INTO inventory_movements (product_id, movement_type, quantity, reason, performed_by)
+           VALUES (?, 'ENTRY', ?, 'Annulation de facture', ?)`,
+          [product.id, qty, request.auth.id]
+        );
+
+        await connection.execute(
+          'UPDATE products SET stock_quantity = stock_quantity + ? WHERE id = ?',
+          [qty, product.id]
+        );
+      }
+    }
+    // --- FIN RESTAURATION DU STOCK ---
+
     await connection.execute(
       'UPDATE invoices SET status = ? WHERE id = ?',
       ['CANCELLED', request.params.id],
@@ -239,7 +296,7 @@ export async function cancelInvoice(request, response) {
 export async function createInvoiceFromConsultation(request, response) {
   const { consultationId } = request.params;
   const { lines } = request.body;
-  
+
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
@@ -289,7 +346,7 @@ export async function createInvoiceFromConsultation(request, response) {
         const price = Number(line.unit_price || 0);
         const vat = Number(line.vat_rate || 0);
         const lineTotal = calculateLineTotal(qty, price, vat);
-        
+
         await connection.execute(
           `INSERT INTO invoice_lines (invoice_id, description, quantity, unit_price, vat_rate, line_total)
            VALUES (?, ?, ?, ?, ?, ?)`,
@@ -334,7 +391,7 @@ export async function listServicePrices(request, response) {
 
 export async function createServicePrice(request, response) {
   const { service_code, label, category, description, price, vat_rate, unit } = request.body;
-  
+
   const [existing] = await pool.execute('SELECT id FROM service_prices WHERE service_code = ?', [service_code]);
   if (existing.length > 0) {
     throw new HttpError(409, 'Un tarif avec ce code existe déjà.');
@@ -350,17 +407,16 @@ export async function createServicePrice(request, response) {
   const [rows] = await pool.execute('SELECT * FROM service_prices WHERE id = ?', [result.insertId]);
   response.status(201).json({ success: true, data: rows[0] });
 }
+
 export async function updateServicePrice(request, response) {
   const { id } = request.params;
   const { service_code, label, category, description, price, vat_rate, unit } = request.body;
 
-  // Vérifier si le tarif existe
   const [existingPrice] = await pool.execute('SELECT id FROM service_prices WHERE id = ?', [id]);
   if (existingPrice.length === 0) {
     throw new HttpError(404, 'Tarif introuvable.');
   }
 
-  // Vérifier si le nouveau code n'est pas déjà utilisé par un AUTRE tarif
   const [codeCheck] = await pool.execute('SELECT id FROM service_prices WHERE service_code = ? AND id != ?', [service_code, id]);
   if (codeCheck.length > 0) {
     throw new HttpError(409, 'Un autre tarif utilise déjà ce code.');

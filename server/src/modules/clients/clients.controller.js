@@ -64,16 +64,58 @@ export async function getClient(request, response) {
 }
 
 export async function createClient(request, response) {
-  const fields = Object.keys(request.body);
-  const values = fields.map((field) => request.body[field]);
-  const placeholders = fields.map(() => '?').join(', ');
-  const [result] = await pool.execute(
-    `INSERT INTO clients (${fields.join(', ')}, created_by) VALUES (${placeholders}, ?)`,
-    [...values, request.auth.id],
-  );
-  await pool.execute('UPDATE clients SET client_number = ? WHERE id = ?', [clientNumber(result.insertId), result.insertId]);
+  const { first_animal, ...clientData } = request.body; // On sépare les données du client et de l'animal
+  
+  const fields = Object.keys(clientData).filter(f => f !== 'first_animal');
+  const values = fields.map((field) => clientData[field]);
+  
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
 
-  response.status(201).json({ success: true, data: await findClient(result.insertId) });
+    // 1. Créer le client
+    const placeholders = fields.map(() => '?').join(', ');
+    const [result] = await connection.execute(
+      `INSERT INTO clients (${fields.join(', ')}, created_by) VALUES (${placeholders}, ?)`,
+      [...values, request.auth.id],
+    );
+    const clientId = result.insertId;
+    await connection.execute('UPDATE clients SET client_number = ? WHERE id = ?', [clientNumber(clientId), clientId]);
+
+    // 2. Créer l'animal si les données sont fournies
+    if (first_animal && first_animal.name && first_animal.species) {
+      const [animalResult] = await connection.execute(
+        `INSERT INTO animals (name, species, breed, sex, date_of_birth, microchip_number, color, created_by) 
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          first_animal.name, 
+          first_animal.species, 
+          first_animal.breed || null, 
+          first_animal.sex || 'unknown',
+          first_animal.date_of_birth || null,
+          first_animal.microchip_number || null,
+          first_animal.color || null,
+          request.auth.id
+        ]
+      );
+      const animalId = animalResult.insertId;
+
+      // 3. Lier l'animal au client (table client_animal)
+      await connection.execute(
+        `INSERT INTO client_animal (client_id, animal_id, relationship_type, valid_from) 
+         VALUES (?, ?, 'owner', NOW())`,
+        [clientId, animalId]
+      );
+    }
+
+    await connection.commit();
+    response.status(201).json({ success: true, data: await findClient(clientId) });
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
 }
 
 export async function updateClient(request, response) {

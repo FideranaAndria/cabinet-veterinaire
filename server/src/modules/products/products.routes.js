@@ -10,6 +10,7 @@ import {
   listInventory,
   listProducts,
   updateProduct,
+  listStockMovements,
 } from './products.controller.js';
 
 const idSchema = z.object({ id: z.coerce.number().int().positive() });
@@ -42,12 +43,24 @@ const listSchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 }).strict();
 
+const movementsListSchema = z.object({
+  product_id: z.coerce.number().int().positive().optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(50),
+}).strict();
+
 export const productsRouter = Router();
 
 productsRouter.use(authenticate);
+
 productsRouter.get('/', requirePermission('products.read'), validate(listSchema, 'query'), asyncHandler(listProducts));
 productsRouter.post('/', requirePermission('products.create'), validate(createSchema), asyncHandler(createProduct));
+
+// --- ROUTES FIXES (DOIVENT ETRE AVANT /:id) ---
 productsRouter.get('/inventory', requirePermission('inventory.read'), asyncHandler(listInventory));
+productsRouter.get('/inventory/movements', requirePermission('inventory.read'), validate(movementsListSchema, 'query'), asyncHandler(listStockMovements));
+
+// --- ROUTES DYNAMIQUES (EN DESSOUS) ---
 productsRouter.get('/:id', requirePermission('products.read'), validate(idSchema, 'params'), asyncHandler(getProduct));
 productsRouter.put('/:id', requirePermission('products.update'), validate(idSchema, 'params'), validate(updateSchema), asyncHandler(updateProduct));
 productsRouter.post('/:id/stock-movements', requirePermission('inventory.write'), validate(idSchema, 'params'), validate(stockMovementSchema), asyncHandler(createStockMovement));

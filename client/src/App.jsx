@@ -16,16 +16,24 @@ import InvoiceDetailPage from './pages/InvoiceDetailPage.jsx';
 import ServicePricesPage from './pages/ServicePricesPage.jsx';
 import { http } from './api/http.js';
 import ProductsPage from './pages/ProductsPage.jsx';
+import StockMovementsPage from './pages/StockMovementsPage.jsx';
+import StaffPage from './pages/StaffPage.jsx';
 import { formatMoney } from './utils/currency.js';
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import {
   Boxes,
   CalendarDays,
   ClipboardList,
+  CircleDollarSign,
+  KeyRound,
   LayoutDashboard,
+  LogOut,
   PawPrint,
+  PackageSearch,
   ReceiptText,
   Stethoscope,
   Tags,
+  UserRoundPlus,
   UsersRound,
 } from 'lucide-react';
 
@@ -70,47 +78,28 @@ function ProtectedLayout() {
         </div>
       </aside>
       
-      <main className="main-content" style={{ position: 'relative' }}>
-        
-        {/* LA BARRE BLANCHE DU HAUT */}
-        <div style={{ 
-          height: '64px', 
-          borderBottom: '1px solid #e5e7eb', 
-          background: '#ffffff',
-          width: '100%',
-          display: 'flex',
-          alignItems: 'center',
-          paddingLeft: '2rem'
-        }}>
-          <span style={{ color: '#6b7280', fontSize: '0.875rem' }}>Gestion vétérinaire</span>
-        </div>
-
-        {/* LE CONTENEUR DES ACTIONS, FORCÉ EN POSITION ABSOLUE EN HAUT À DROITE */}
-        <div style={{ 
-          position: 'absolute', 
-          top: 0, 
-          right: '2rem', 
-          height: '64px', 
-          display: 'flex', 
-          alignItems: 'center', 
-          gap: '1.5rem' 
-        }}>
+      <main className="main-content">
+        <header className="topbar app-topbar">
+          <div className="topbar-context">
+            <span>Cabinet vétérinaire</span>
+            <small>ESPACE CLINIQUE</small>
+          </div>
+          <div className="topbar-actions">
           {hasPermission('notifications.read') && <NotificationsMenu />}
-          
-          <Link to="/settings/password" style={{ textDecoration: 'none', color: '#4b5563', fontSize: '0.875rem' }}>
-            Mot de passe
+
+          <Link className="topbar-link" to="/settings/password" aria-label="Mot de passe">
+            <KeyRound size={16} aria-hidden="true" /> Mot de passe
           </Link>
-          
-          <button onClick={logout} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#4b5563', fontSize: '0.875rem' }}>
-            Déconnexion
+
+          <button className="topbar-logout" onClick={logout} aria-label="Déconnexion">
+            <LogOut size={16} aria-hidden="true" /> Déconnexion
           </button>
-        </div>
+          </div>
+        </header>
         
-        {/* LE CONTENU DE LA PAGE */}
         <div className="page-content" style={{ padding: '2rem' }}>
           <Outlet />
         </div>
-        
       </main>
     </div>
   );
@@ -126,6 +115,17 @@ function DashboardPage() {
   const { user, hasPermission } = useAuth(); 
   const [indicators, setIndicators] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [todayAppointments, setTodayAppointments] = useState([]);
+
+  const chartData = [
+    { name: 'Lun', rdv: 4 },
+    { name: 'Mar', rdv: 3 },
+    { name: 'Mer', rdv: 2 },
+    { name: 'Jeu', rdv: 6 },
+    { name: 'Ven', rdv: 8 },
+    { name: 'Sam', rdv: 5 },
+    { name: 'Dim', rdv: 1 },
+  ];
 
   useEffect(() => {
     if (!hasPermission('dashboard.read')) {
@@ -136,6 +136,11 @@ function DashboardPage() {
       .then(({ data }) => setIndicators(data.data))
       .catch(() => setIndicators(null))
       .finally(() => setLoading(false));
+
+    const today = new Date().toISOString().slice(0, 10);
+    http.get('/appointments', { params: { from: today, to: today, pageSize: 50 } })
+      .then(({ data }) => setTodayAppointments(data.data))
+      .catch(() => setTodayAppointments([]));
   }, [hasPermission]);
 
   if (loading) return <p className="muted">Chargement des indicateurs...</p>;
@@ -153,102 +158,150 @@ function DashboardPage() {
   const totalImpaye = Number(stats.outstanding_amount) || 0;
 
   return (
-    <>
-      <div className="page-heading" style={{ marginBottom: '2rem' }}>
+    <div style={{ background: '#f9fafb', minHeight: '100vh', padding: '2rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
         <div>
-          <p className="eyebrow">CABINET · ESPACE DE TRAVAIL</p>
-          <h1>Bonjour, {user?.firstName}</h1>
-          <p className="muted">Voici l'état de votre cabinet aujourd'hui.</p>
+          <h1 style={{ margin: 0, fontSize: '1.75rem', fontWeight: 700, color: '#111827' }}>Vue d'ensemble</h1>
+          <p style={{ margin: 0, color: '#6b7280', fontSize: '0.875rem' }}>Bonjour {user?.firstName}, voici l'activité de votre cabinet.</p>
         </div>
-        <span className="connection"><span /> Session sécurisée</span>
+        <div style={{ display: 'flex', gap: '1rem', alignItems: 'center' }}>
+          <span style={{ fontSize: '0.875rem', color: '#6b7280', fontWeight: 500 }}>
+            📅 {new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}
+          </span>
+        </div>
       </div>
 
-      {/* ALERTE STOCK */}
-      {stats.low_stock_products > 0 && (
-        <div style={{ background: '#fee2e2', borderLeft: '4px solid #ef4444', padding: '1rem', borderRadius: '4px', marginBottom: '1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div>
-            <strong style={{ color: '#991b1b', display: 'block', marginBottom: '0.25rem' }}>⚠️ Alerte de rupture de stock</strong>
-            <span style={{ color: '#7f1d1d', fontSize: '0.875rem' }}>Vous avez {stats.low_stock_products} produit(s) qui ont atteint leur seuil critique.</span>
-          </div>
-          <Link to="/records/products" className="button" style={{ background: '#fff', color: '#991b1b', border: '1px solid #fca5a5', fontSize: '0.875rem' }}>Voir le stock</Link>
-        </div>
-      )}
-
-      {/* CARTES DE STATISTIQUES */}
-      <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '1.5rem', marginBottom: '2.5rem' }}>
-        
-        {/* Carte Clients */}
-        <div style={{ background: '#fff', padding: '1.5rem', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <div>
-              <p style={{ margin: 0, fontSize: '0.875rem', color: '#6b7280', fontWeight: 500 }}>Clients Actifs</p>
-              <h2 style={{ margin: '0.5rem 0 0 0', fontSize: '2rem', color: '#111827' }}>{stats.active_clients}</h2>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.5rem', marginBottom: '2rem' }}>
+        <div style={{ background: '#fff', padding: '1.5rem', borderRadius: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #f3f4f6' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1rem' }}>
+            <div style={{ background: '#e0f2fe', color: '#0369a1', padding: '0.75rem', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <UsersRound size={24} />
             </div>
-            <div style={{ background: '#e0f2fe', color: '#0369a1', padding: '0.75rem', borderRadius: '8px' }}>♧</div>
+            <p style={{ margin: 0, fontSize: '0.875rem', color: '#6b7280', fontWeight: 500 }}>Clients Actifs</p>
           </div>
-          <div style={{ marginTop: '1rem', fontSize: '0.875rem', color: '#6b7280' }}>
-            <strong style={{ color: '#16a34a' }}>{stats.active_animals}</strong> animaux suivis
-          </div>
+          <h2 style={{ margin: 0, fontSize: '2.5rem', color: '#111827', fontWeight: 700 }}>{stats.active_clients}</h2>
+          <p style={{ margin: '0.5rem 0 0 0', fontSize: '0.875rem', color: '#16a34a', fontWeight: 500 }}>
+            ↗ {stats.active_animals} animaux suivis
+          </p>
         </div>
 
-        {/* Carte Impayés */}
-        <div style={{ background: '#fff', padding: '1.5rem', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)', borderTop: '4px solid #ef4444' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <div>
-              <p style={{ margin: 0, fontSize: '0.875rem', color: '#6b7280', fontWeight: 500 }}>Impayés en cours</p>
-              <h2 style={{ margin: '0.5rem 0 0 0', fontSize: '2rem', color: '#111827' }}>
-                {formatMoney(totalImpaye)}
-              </h2>
+        <div style={{ background: '#fff', padding: '1.5rem', borderRadius: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #f3f4f6' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1rem' }}>
+            <div style={{ background: '#fee2e2', color: '#b91c1c', padding: '0.75rem', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <CircleDollarSign size={24} />
             </div>
-            <div style={{ background: '#fee2e2', color: '#b91c1c', padding: '0.75rem', borderRadius: '8px' }}>Ar</div>
+            <p style={{ margin: 0, fontSize: '0.875rem', color: '#6b7280', fontWeight: 500 }}>Impayés en cours</p>
           </div>
-          <div style={{ marginTop: '1rem', fontSize: '0.875rem', color: '#6b7280' }}>
-            <strong style={{ color: '#b91c1c' }}>{stats.outstanding_invoices}</strong> factures à relancer
-          </div>
+          <h2 style={{ margin: 0, fontSize: '2.5rem', color: '#111827', fontWeight: 700 }}>{totalImpaye.toLocaleString('fr-FR')} Ar</h2>
+          <p style={{ margin: '0.5rem 0 0 0', fontSize: '0.875rem', color: '#b91c1c', fontWeight: 500 }}>
+            {stats.outstanding_invoices} factures à relancer
+          </p>
         </div>
 
-        {/* Carte Rendez-vous */}
-        <div style={{ background: '#fff', padding: '1.5rem', borderRadius: '8px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-            <div>
-              <p style={{ margin: 0, fontSize: '0.875rem', color: '#6b7280', fontWeight: 500 }}>Rendez-vous aujourd'hui</p>
-              <h2 style={{ margin: '0.5rem 0 0 0', fontSize: '2rem', color: '#111827' }}>{stats.appointments_today}</h2>
+        <div style={{ background: '#fff', padding: '1.5rem', borderRadius: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #f3f4f6' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1rem' }}>
+            <div style={{ background: '#f3e8ff', color: '#7e22ce', padding: '0.75rem', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <CalendarDays size={24} />
             </div>
-            <div style={{ background: '#f3e8ff', color: '#7e22ce', padding: '0.75rem', borderRadius: '8px' }}>▦</div>
+            <p style={{ margin: 0, fontSize: '0.875rem', color: '#6b7280', fontWeight: 500 }}>Rendez-vous aujourd'hui</p>
           </div>
-          <div style={{ marginTop: '1rem', fontSize: '0.875rem', color: '#6b7280' }}>
-            <strong style={{ color: '#111827' }}>{stats.active_hospitalizations}</strong> animaux hospitalisés
+          <h2 style={{ margin: 0, fontSize: '2.5rem', color: '#111827', fontWeight: 700 }}>{stats.appointments_today}</h2>
+          <p style={{ margin: '0.5rem 0 0 0', fontSize: '0.875rem', color: '#111827', fontWeight: 500 }}>
+            {stats.active_hospitalizations} animaux hospitalisés
+          </p>
+        </div>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '1.5rem', marginBottom: '2rem' }}>
+        <div style={{ background: '#fff', padding: '1.5rem', borderRadius: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #f3f4f6' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
+            <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 600, color: '#111827' }}>Rendez-vous de la semaine</h2>
+            <Link to="/appointments" className="text-button" style={{ color: '#0f766e', fontSize: '0.875rem' }}>Voir tout</Link>
+          </div>
+          <div style={{ height: '250px', width: '100%' }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={chartData}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e5e7eb" />
+                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#6b7280', fontSize: 12 }} />
+                <YAxis axisLine={false} tickLine={false} tick={{ fill: '#6b7280', fontSize: 12 }} />
+                <Tooltip cursor={{ fill: '#f3f4f6' }} contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px rgba(0,0,0,0.1)' }} />
+                <Bar dataKey="rdv" fill="#0f766e" radius={[4, 4, 0, 0]} barSize={30} />
+              </BarChart>
+            </ResponsiveContainer>
           </div>
         </div>
 
-      </section>
+        <div style={{ background: '#fff', padding: '1.5rem', borderRadius: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #f3f4f6' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
+            <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 600, color: '#111827' }}>Aujourd'hui</h2>
+            <Link to="/appointments" className="text-button" style={{ color: '#0f766e', fontSize: '0.875rem' }}>Voir</Link>
+          </div>
+          
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', maxHeight: '250px', overflowY: 'auto' }}>
+            {todayAppointments.length === 0 ? (
+              <p className="muted" style={{ fontSize: '0.875rem' }}>Aucun rendez-vous aujourd'hui.</p>
+            ) : (
+              todayAppointments
+                .sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at))
+                .map((rdv) => {
+                  const hour = new Date(rdv.starts_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+                  const borderColor = rdv.is_emergency ? '#ef4444' : rdv.status === 'REALISE' ? '#9ca3af' : '#3b82f6';
+                  const bgColor = rdv.is_emergency ? '#fef2f2' : rdv.status === 'REALISE' ? '#f9fafb' : '#eff6ff';
 
-      {/* ACCÈS RAPIDE */}
-      <h2 style={{ fontSize: '1.25rem', color: '#111827', marginBottom: '1rem' }}>Accès rapide</h2>
-      <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
-        <Link to="/invoices" style={{ display: 'flex', alignItems: 'center', gap: '1rem', background: '#fff', padding: '1rem', borderRadius: '8px', textDecoration: 'none', color: '#111827', boxShadow: '0 1px 2px rgba(0,0,0,0.05)', border: '1px solid #e5e7eb' }}>
-          <span style={{ fontSize: '1.5rem' }}>💰</span>
-          <div>
-            <strong style={{ display: 'block' }}>Facturer</strong>
-            <small style={{ color: '#6b7280' }}>Créer ou régler</small>
+                  return (
+                    <div key={rdv.id} style={{ display: 'flex', gap: '0.75rem', alignItems: 'stretch' }}>
+                      <div style={{ width: '45px', textAlign: 'right', paddingTop: '0.5rem', flexShrink: 0 }}>
+                        <strong style={{ fontSize: '0.8rem', color: '#111827' }}>{hour}</strong>
+                      </div>
+                      <div style={{ width: '2px', background: '#e5e7eb', position: 'relative' }}>
+                        <div style={{ position: 'absolute', top: '0.6rem', left: '-4px', width: '10px', height: '10px', borderRadius: '50%', background: borderColor, border: '2px solid white' }}></div>
+                      </div>
+                      <div style={{ flex: 1, padding: '0.5rem 0.75rem', background: bgColor, borderRadius: '8px', borderLeft: `4px solid ${borderColor}`, fontSize: '0.8rem' }}>
+                        <strong style={{ display: 'block', color: '#111827', marginBottom: '0.15rem' }}>
+                          {rdv.client_first_name} {rdv.client_last_name}
+                        </strong>
+                        <span style={{ color: '#4b5563' }}>{rdv.reason}</span>
+                      </div>
+                    </div>
+                  );
+                })
+            )}
           </div>
+        </div>
+      </div>
+
+      <h2 style={{ fontSize: '1.25rem', color: '#111827', marginBottom: '1rem', fontWeight: 600 }}>Accès rapides</h2>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
+        <Link to="/appointments" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', padding: '1.5rem', background: '#fff', borderRadius: '16px', textDecoration: 'none', color: '#111827', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #f3f4f6' }}>
+          <span style={{ fontSize: '1.5rem', marginBottom: '0.5rem', background: '#e0f2fe', padding: '0.5rem', borderRadius: '8px', color: '#0369a1' }}>
+            <CalendarDays size={20} />
+          </span>
+          <strong style={{ display: 'block', fontSize: '1rem', marginTop: '0.5rem' }}>Nouveau rendez-vous</strong>
+          <span style={{ color: '#6b7280', fontSize: '0.875rem' }}>Planifier un créneau</span>
         </Link>
-        <Link to="/records/products" style={{ display: 'flex', alignItems: 'center', gap: '1rem', background: '#fff', padding: '1rem', borderRadius: '8px', textDecoration: 'none', color: '#111827', boxShadow: '0 1px 2px rgba(0,0,0,0.05)', border: '1px solid #e5e7eb' }}>
-          <span style={{ fontSize: '1.5rem' }}>📦</span>
-          <div>
-            <strong style={{ display: 'block' }}>Gérer le stock</strong>
-            <small style={{ color: '#6b7280' }}>Médicaments</small>
-          </div>
+        <Link to="/clients" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', padding: '1.5rem', background: '#fff', borderRadius: '16px', textDecoration: 'none', color: '#111827', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #f3f4f6' }}>
+          <span style={{ fontSize: '1.5rem', marginBottom: '0.5rem', background: '#f0fdfa', padding: '0.5rem', borderRadius: '8px', color: '#0f766e' }}>
+            <UserRoundPlus size={20} />
+          </span>
+          <strong style={{ display: 'block', fontSize: '1rem', marginTop: '0.5rem' }}>Dossiers clients</strong>
+          <span style={{ color: '#6b7280', fontSize: '0.875rem' }}>Rechercher un client</span>
         </Link>
-        <Link to="/clients" style={{ display: 'flex', alignItems: 'center', gap: '1rem', background: '#fff', padding: '1rem', borderRadius: '8px', textDecoration: 'none', color: '#111827', boxShadow: '0 1px 2px rgba(0,0,0,0.05)', border: '1px solid #e5e7eb' }}>
-          <span style={{ fontSize: '1.5rem' }}>👤</span>
-          <div>
-            <strong style={{ display: 'block' }}>Nouveau client</strong>
-            <small style={{ color: '#6b7280' }}>Créer un dossier</small>
-          </div>
+        <Link to="/records/products" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', padding: '1.5rem', background: '#fff', borderRadius: '16px', textDecoration: 'none', color: '#111827', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #f3f4f6' }}>
+          <span style={{ fontSize: '1.5rem', marginBottom: '0.5rem', background: '#fef3c7', padding: '0.5rem', borderRadius: '8px', color: '#92400e' }}>
+            <PackageSearch size={20} />
+          </span>
+          <strong style={{ display: 'block', fontSize: '1rem', marginTop: '0.5rem' }}>Produits et stock</strong>
+          <span style={{ color: '#6b7280', fontSize: '0.875rem' }}>Vérifier les disponibilités</span>
         </Link>
-      </section>
-    </>
+        <Link to="/invoices" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', padding: '1.5rem', background: '#fff', borderRadius: '16px', textDecoration: 'none', color: '#111827', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #f3f4f6' }}>
+          <span style={{ fontSize: '1.5rem', marginBottom: '0.5rem', background: '#f3e8ff', padding: '0.5rem', borderRadius: '8px', color: '#7e22ce' }}>
+            <ReceiptText size={20} />
+          </span>
+          <strong style={{ display: 'block', fontSize: '1rem', marginTop: '0.5rem' }}>Facturation</strong>
+          <span style={{ color: '#6b7280', fontSize: '0.875rem' }}>Suivre les règlements</span>
+        </Link>
+      </div>
+    </div>
   );
 }
 
@@ -272,6 +325,9 @@ export default function App() {
         <Route path="invoices/services/prices" element={<PermissionRoute permission="invoices.read"><ServicePricesPage /></PermissionRoute>} />
         <Route path="invoices/:id" element={<PermissionRoute permission="invoices.read"><InvoiceDetailPage /></PermissionRoute>} />
         <Route path="records/products" element={<PermissionRoute permission="products.read"><ProductsPage /></PermissionRoute>} />
+        <Route path="records/movements" element={<PermissionRoute permission="inventory.movements.read"><StockMovementsPage /></PermissionRoute>} />
+        <Route path="records/staff" element={<PermissionRoute permission="staff.read"><StaffPage /></PermissionRoute>} />
+        <Route path="records/audit" element={<PermissionRoute permission="audit.read"><RecordsPage /></PermissionRoute>} />
         <Route path="records/:resource" element={<RecordsPage />} />
         <Route path="settings/password" element={<ChangePasswordPage />} />
         <Route path="*" element={<ComingSoonPage />} />

@@ -17,8 +17,9 @@ export default function ConsultationPage() {
   const [form, setForm] = useState(emptyConsultation);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [factureExistante, setFactureExistante] = useState(false);
 
-  // Nouveaux états pour la facturation
+  // États pour la facturation
   const [tarifs, setTarifs] = useState([]);
   const [selectedTarif, setSelectedTarif] = useState('');
   const [actesAjoutes, setActesAjoutes] = useState([]);
@@ -30,6 +31,10 @@ export default function ConsultationPage() {
       if (!active) return;
       setAppointment(data.data);
       setForm((current) => ({ ...current, reason: data.data.reason }));
+      // Si le RDV a déjà une consultation, on empêche la génération
+      if (data.data.consultation_id) {
+        setFactureExistante(true);
+      }
     }).catch((requestError) => {
       if (active) setError(requestError.response?.data?.message ?? 'Impossible de charger le rendez-vous.');
     });
@@ -44,7 +49,6 @@ export default function ConsultationPage() {
     return () => { active = false; };
   }, [id]);
 
-  // Fonction utilitaire pour créer un payload propre
   function buildConsultationPayload() {
     return {
       appointment_id: Number(id),
@@ -86,6 +90,12 @@ export default function ConsultationPage() {
     }
   }
 
+  function retirerActe(index) {
+    const newActes = [...actesAjoutes];
+    newActes.splice(index, 1);
+    setActesAjoutes(newActes);
+  }
+
   async function genererFacture() {
     if (actesAjoutes.length === 0) {
       alert("Veuillez ajouter au moins un acte avant de générer la facture.");
@@ -95,7 +105,7 @@ export default function ConsultationPage() {
     setSaving(true);
     setError('');
     try {
-      // 1. On enregistre d'abord la consultation avec le payload propre
+      // 1. On enregistre la consultation
       const consultRes = await http.post('/consultations', buildConsultationPayload());
       const consultationId = consultRes.data.data.id;
 
@@ -149,7 +159,7 @@ export default function ConsultationPage() {
           <label>Suivi recommandé<input type="datetime-local" value={form.follow_up_at} onChange={(event) => setForm({ ...form, follow_up_at: event.target.value })} /></label>
         </div>
 
-        {/* SECTION FACTURATION DYNAMIQUE */}
+        {/* SECTION FACTURATION UNIQUE */}
         <div style={{ marginTop: '2rem', padding: '1.5rem', background: '#f9fafb', borderRadius: '8px', border: '1px solid #e5e7eb' }}>
           <h2 style={{ fontSize: '1.25rem', marginBottom: '1rem', color: '#111827' }}>Actes réalisés et Facturation</h2>
           
@@ -159,7 +169,7 @@ export default function ConsultationPage() {
               onChange={(e) => setSelectedTarif(e.target.value)}
               style={{ padding: '0.5rem', borderRadius: '4px', border: '1px solid #d1d5db', flex: 1 }}
             >
-              <option value="">Sélectionner un acte (Tarif)...</option>
+              <option value="">Sélectionner un acte ou un produit (Tarif)...</option>
               {tarifs.map(tarif => (
                 <option key={tarif.id} value={tarif.id}>{tarif.label} - {formatMoney(tarif.price)}</option>
               ))}
@@ -171,9 +181,18 @@ export default function ConsultationPage() {
             {actesAjoutes.length === 0 ? (
               <p style={{ margin: 0, fontSize: '0.875rem', color: '#6b7280' }}>Aucun acte ajouté pour le moment.</p>
             ) : (
-              <ul style={{ margin: 0, paddingLeft: '1.5rem', color: '#374151' }}>
+              <ul style={{ margin: 0, paddingLeft: 0, listStyle: 'none' }}>
                 {actesAjoutes.map((acte, index) => (
-                  <li key={index}>{acte.label} - {formatMoney(acte.price)}</li>
+                  <li key={index} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.5rem 0', borderBottom: '1px solid #f3f4f6' }}>
+                    <span>{acte.label} - {formatMoney(acte.price)}</span>
+                    <button 
+                      type="button" 
+                      onClick={() => retirerActe(index)}
+                      style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#ef4444', fontSize: '1.2rem' }}
+                    >
+                      ✕
+                    </button>
+                  </li>
                 ))}
               </ul>
             )}
@@ -184,9 +203,13 @@ export default function ConsultationPage() {
               <span style={{ fontSize: '0.875rem', color: '#6b7280' }}>Total estimé : </span>
               <strong style={{ fontSize: '1.25rem', color: '#111827' }}>{formatMoney(totalEstime)}</strong>
             </div>
-            <button type="button" className="button primary-button" style={{ background: '#0f766e' }} onClick={genererFacture} disabled={saving}>
-              {saving ? 'Génération...' : '💰 Générer la facture'}
-            </button>
+            {!factureExistante ? (
+              <button type="button" className="button primary-button" style={{ background: '#0f766e' }} onClick={genererFacture} disabled={saving}>
+                {saving ? 'Génération...' : '💰 Générer la facture'}
+              </button>
+            ) : (
+              <span style={{ color: '#0f766e', fontWeight: 500, fontSize: '0.875rem' }}>✅ Facture déjà générée</span>
+            )}
           </div>
         </div>
 

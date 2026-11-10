@@ -134,4 +134,40 @@ export async function createStockMovement(request, response) {
   } finally {
     connection.release();
   }
+  
+}
+export async function listStockMovements(request, response) {
+  const { page, pageSize, product_id } = request.query;
+  
+  const conditions = [];
+  const values = [];
+  
+  if (product_id) {
+    conditions.push('im.product_id = ?');
+    values.push(product_id);
+  }
+  
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+  const offset = (page - 1) * pageSize;
+  
+  const [countRows] = await pool.execute(`SELECT COUNT(*) AS total FROM inventory_movements im ${where}`, values);
+  
+  const [rows] = await pool.execute(
+    `SELECT im.id, im.product_id, im.movement_type, im.quantity, im.unit_cost, im.reason, im.performed_at,
+            p.name AS product_name, p.sku AS product_sku,
+            CONCAT(u.first_name, ' ', u.last_name) AS performed_by_name
+     FROM inventory_movements im
+     JOIN products p ON p.id = im.product_id
+     JOIN users u ON u.id = im.performed_by
+     ${where}
+     ORDER BY im.performed_at DESC, im.id DESC
+     LIMIT ? OFFSET ?`,
+    [...values, pageSize, offset],
+  );
+  
+  response.json({ 
+    success: true, 
+    data: rows, 
+    pagination: { page, pageSize, total: countRows[0].total, totalPages: Math.ceil(countRows[0].total / pageSize) } 
+  });
 }

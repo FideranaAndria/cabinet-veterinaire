@@ -40,7 +40,18 @@ const clientFields = {
   consent_marketing: z.boolean().optional(),
   notes: nullableText(5000),
 };
-const createSchema = z.object(clientFields).strict();
+const createSchema = z.object({
+  ...clientFields,
+  first_animal: z.object({
+    name: z.string().trim().min(1).max(120),
+    species: z.string().trim().min(1).max(80),
+    breed: z.string().trim().max(120).nullable().optional(),
+    sex: z.enum(['female', 'male', 'unknown']).optional().default('unknown'),
+    date_of_birth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+    microchip_number: z.string().trim().max(50).nullable().optional(),
+    color: z.string().trim().max(80).nullable().optional(),
+  }).optional(),
+}).strict();
 const updateSchema = z.object(clientFields).partial().strict().refine((data) => Object.keys(data).length > 0);
 const listSchema = z.object({
   search: z.string().trim().max(120).optional().default(''),

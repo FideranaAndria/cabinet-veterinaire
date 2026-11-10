@@ -97,6 +97,8 @@ export async function createPrescription(request, response) {
         request.body.valid_until ?? null, request.body.renewals_allowed, request.body.observations ?? null, request.auth.id],
     );
     prescriptionId = result.insertId;
+    
+    // 1. Insertion des items
     for (const item of request.body.items) {
       await connection.execute(
         `INSERT INTO prescription_items (prescription_id, medication_name, dosage, route, posology, duration_days, quantity, instructions)
@@ -105,6 +107,27 @@ export async function createPrescription(request, response) {
           item.duration_days ?? null, item.quantity ?? null, item.instructions ?? null],
       );
     }
+
+    // --- LOGIQUE DE STOCK (Dans la transaction) ---
+    for (const item of request.body.items) {
+      // 1. On cherche le produit par son nom
+      const [products] = await connection.execute(
+        'SELECT id, stock_quantity FROM products WHERE name = ? AND deleted_at IS NULL LIMIT 1',
+        [item.medication_name]
+      );
+
+      if (products.length > 0) {
+        const product = products[0];
+        const quantityToRemove = Number(item.quantity) || 1;
+        
+        // 2. On vérifie qu'il y a assez de stock
+        if (product.stock_quantity < quantityToRemove) {
+          throw new HttpError(409, `Stock insuffisant pour ${item.medication_name}. Disponible: ${product.stock_quantity}`);
+        }
+      }
+    }
+    // --- FIN LOGIQUE DE STOCK ---
+
     await connection.commit();
   } catch (error) {
     await connection.rollback();
@@ -112,6 +135,8 @@ export async function createPrescription(request, response) {
   } finally {
     connection.release();
   }
+  
+  // On renvoie la réponse APRÈS le commit et la libération de la connexion
   response.status(201).json({ success: true, data: await getPrescriptionRecord(prescriptionId) });
 }
 

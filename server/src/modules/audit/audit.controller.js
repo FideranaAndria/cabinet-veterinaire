@@ -1,27 +1,52 @@
 import { pool } from '../../db/pool.js';
 
 export async function listAuditLogs(request, response) {
-  const { entity_type: entityType, user_id: userId, from, to, page, pageSize } = request.query;
+  const { page = 1, pageSize = 20, search, date } = request.query;
   const conditions = [];
   const values = [];
-  if (entityType) { conditions.push('audit_logs.entity_type = ?'); values.push(entityType); }
-  if (userId) { conditions.push('audit_logs.user_id = ?'); values.push(userId); }
-  if (from) { conditions.push('audit_logs.created_at >= ?'); values.push(`${from} 00:00:00`); }
-  if (to) { conditions.push('audit_logs.created_at < DATE_ADD(?, INTERVAL 1 DAY)'); values.push(to); }
+
+  if (search) {
+    const pattern = `%${search}%`;
+    conditions.push('(audit_logs.action LIKE ? OR audit_logs.entity_type LIKE ? OR users.first_name LIKE ? OR users.last_name LIKE ?)');
+    values.push(pattern, pattern, pattern, pattern);
+  }
+
+  if (date) {
+    conditions.push('DATE(audit_logs.created_at) = ?');
+    values.push(date);
+  }
+
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-  const offset = (page - 1) * pageSize;
-  const [countRows] = await pool.execute(`SELECT COUNT(*) AS total FROM audit_logs ${where}`, values);
-  const [rows] = await pool.execute(
-    `SELECT audit_logs.id, audit_logs.user_id, users.first_name, users.last_name,
-            audit_logs.action, audit_logs.entity_type, audit_logs.entity_id,
-            audit_logs.details, audit_logs.ip_address, audit_logs.created_at
-     FROM audit_logs LEFT JOIN users ON users.id = audit_logs.user_id
-     ${where} ORDER BY audit_logs.created_at DESC, audit_logs.id DESC LIMIT ? OFFSET ?`,
-    [...values, pageSize, offset],
+  
+  // ⚠️ On force Number() pour éviter le bug MySQL
+  const limit = Number(pageSize);
+  const offset = (Number(page) - 1) * limit;
+
+  const [countRows] = await pool.execute(
+    `SELECT COUNT(*) AS total FROM audit_logs LEFT JOIN users ON users.id = audit_logs.user_id ${where}`,
+    values,
   );
+
+  const [rows] = await pool.execute(
+    `SELECT audit_logs.id, audit_logs.action, audit_logs.entity_type, audit_logs.entity_id,
+            audit_logs.ip_address, audit_logs.created_at,
+            users.first_name, users.last_name
+     FROM audit_logs
+     LEFT JOIN users ON users.id = audit_logs.user_id
+     ${where}
+     ORDER BY audit_logs.created_at DESC
+     LIMIT ? OFFSET ?`,
+    [...values, limit, offset],
+  );
+
   response.json({
     success: true,
-    data: rows.map((row) => ({ ...row, details: typeof row.details === 'string' ? JSON.parse(row.details) : row.details })),
-    pagination: { page, pageSize, total: countRows[0].total, totalPages: Math.ceil(countRows[0].total / pageSize) },
+    data: rows,
+    pagination: { 
+      page: Number(page), 
+      pageSize: limit, 
+      total: countRows[0].total, 
+      totalPages: Math.ceil(countRows[0].total / limit) 
+    },
   });
 }

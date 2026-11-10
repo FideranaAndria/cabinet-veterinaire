@@ -10,7 +10,7 @@ import {
   listInvoices,
   cancelInvoice,
   createServicePrice,
-   updateServicePrice,
+  updateServicePrice,
   createInvoiceFromConsultation,
   listServicePrices,
 } from './invoices.controller.js';
@@ -40,19 +40,17 @@ const listSchema = z.object({
   client_id: z.coerce.number().int().positive().optional(),
   animal_id: z.coerce.number().int().positive().optional(),
   status: z.enum(['DRAFT', 'SENT', 'PARTIALLY_PAID', 'PAID', 'CANCELLED', 'OVERDUE']).optional(),
-  start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), // NOUVEAU
-  end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),   // NOUVEAU
+  start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 }).strict();
 const consultationParamSchema = z.object({ consultationId: z.coerce.number().int().positive() });
 
-// Schéma pour valider les lignes envoyées depuis une consultation
 const consultationInvoiceSchema = z.object({
   lines: z.array(invoiceLineSchema).min(1, "Au moins une ligne est requise"),
 }).strict();
 
-// Schéma pour valider un nouveau tarif
 const servicePriceSchema = z.object({
   service_code: z.string().trim().min(1).max(80),
   label: z.string().trim().min(1).max(255),
@@ -71,14 +69,15 @@ invoicesRouter.use(authenticate);
 invoicesRouter.get('/', requirePermission('invoices.read'), validate(listSchema, 'query'), asyncHandler(listInvoices));
 invoicesRouter.post('/', requirePermission('invoices.create'), validate(createSchema), asyncHandler(createInvoice));
 
-// Tarifs (doit être AVANT /:id)
+// Tarifs (doit être AVANT /:id) - MODIFIÉ : prices.write
 invoicesRouter.get('/services/prices', requirePermission('invoices.read'), asyncHandler(listServicePrices));
-invoicesRouter.post('/services/prices', requirePermission('invoices.update'), validate(servicePriceSchema), asyncHandler(createServicePrice));
+invoicesRouter.post('/services/prices', requirePermission('prices.write'), validate(servicePriceSchema), asyncHandler(createServicePrice));
+invoicesRouter.put('/services/prices/:id', requirePermission('prices.write'), validate(idSchema, 'params'), validate(servicePriceSchema), asyncHandler(updateServicePrice));
 
 // Créer depuis une consultation (doit être AVANT /:id)
 invoicesRouter.post(
   '/from-consultation/:consultationId',
-  requirePermission('invoices.create'),
+  requirePermission('consultations.create'),
   validate(consultationParamSchema, 'params'),
   validate(consultationInvoiceSchema),
   asyncHandler(createInvoiceFromConsultation),
@@ -88,4 +87,3 @@ invoicesRouter.post(
 invoicesRouter.get('/:id', requirePermission('invoices.read'), validate(idSchema, 'params'), asyncHandler(getInvoice));
 invoicesRouter.post('/:id/payments', requirePermission('invoices.payments.create'), validate(idSchema, 'params'), validate(paymentSchema), asyncHandler(createInvoicePayment));
 invoicesRouter.post('/:id/cancel', requirePermission('invoices.update'), validate(idSchema, 'params'), asyncHandler(cancelInvoice));
-invoicesRouter.put('/services/prices/:id', requirePermission('invoices.update'), validate(idSchema, 'params'), validate(servicePriceSchema), asyncHandler(updateServicePrice));
