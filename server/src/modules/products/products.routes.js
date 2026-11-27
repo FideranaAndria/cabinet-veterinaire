@@ -11,6 +11,7 @@ import {
   listProducts,
   updateProduct,
   listStockMovements,
+  deleteProduct, // ✅ IMPORT AJOUTÉ
 } from './products.controller.js';
 
 const idSchema = z.object({ id: z.coerce.number().int().positive() });
@@ -34,7 +35,10 @@ const stockMovementSchema = z.object({
   quantity: z.coerce.number().int().refine((value) => value !== 0, { message: 'La quantité doit être non nulle.' }),
   unit_cost: z.coerce.number().int().min(0).max(4700000000).nullable().optional(),
   reason: z.string().trim().max(255).nullable().optional(),
-}).strict();
+}).strict().refine(
+  ({ movement_type, quantity }) => movement_type === 'ADJUSTMENT' || quantity > 0,
+  { message: 'La quantité doit être positive pour une entrée ou une sortie.', path: ['quantity'] },
+);
 const listSchema = z.object({
   search: z.string().trim().max(120).optional().default(''),
   category: z.string().trim().max(120).optional(),
@@ -64,3 +68,4 @@ productsRouter.get('/inventory/movements', requirePermission('inventory.read'), 
 productsRouter.get('/:id', requirePermission('products.read'), validate(idSchema, 'params'), asyncHandler(getProduct));
 productsRouter.put('/:id', requirePermission('products.update'), validate(idSchema, 'params'), validate(updateSchema), asyncHandler(updateProduct));
 productsRouter.post('/:id/stock-movements', requirePermission('inventory.write'), validate(idSchema, 'params'), validate(stockMovementSchema), asyncHandler(createStockMovement));
+productsRouter.delete('/:id', requirePermission('products.delete'), validate(idSchema, 'params'), asyncHandler(deleteProduct));

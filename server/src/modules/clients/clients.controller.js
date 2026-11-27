@@ -64,9 +64,10 @@ export async function getClient(request, response) {
 }
 
 export async function createClient(request, response) {
-  const { first_animal, ...clientData } = request.body; // On sépare les données du client et de l'animal
+  // MODIFIÉ : on récupère 'animals' (tableau) au lieu de 'first_animal' (objet unique)
+  const { animals, ...clientData } = request.body;
   
-  const fields = Object.keys(clientData).filter(f => f !== 'first_animal');
+  const fields = Object.keys(clientData).filter(f => clientFields.includes(f));
   const values = fields.map((field) => clientData[field]);
   
   const connection = await pool.getConnection();
@@ -82,30 +83,44 @@ export async function createClient(request, response) {
     const clientId = result.insertId;
     await connection.execute('UPDATE clients SET client_number = ? WHERE id = ?', [clientNumber(clientId), clientId]);
 
-    // 2. Créer l'animal si les données sont fournies
-    if (first_animal && first_animal.name && first_animal.species) {
-      const [animalResult] = await connection.execute(
-        `INSERT INTO animals (name, species, breed, sex, date_of_birth, microchip_number, color, created_by) 
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          first_animal.name, 
-          first_animal.species, 
-          first_animal.breed || null, 
-          first_animal.sex || 'unknown',
-          first_animal.date_of_birth || null,
-          first_animal.microchip_number || null,
-          first_animal.color || null,
-          request.auth.id
-        ]
-      );
-      const animalId = animalResult.insertId;
+    // 2. Créer chaque animal si le tableau est fourni
+    if (Array.isArray(animals) && animals.length > 0) {
+      for (const animal of animals) {
+        // On ignore les lignes vides
+        if (!animal.name || !animal.species) continue;
 
-      // 3. Lier l'animal au client (table client_animal)
-      await connection.execute(
-        `INSERT INTO client_animal (client_id, animal_id, relationship_type, valid_from) 
-         VALUES (?, ?, 'owner', NOW())`,
-        [clientId, animalId]
-      );
+        const [animalResult] = await connection.execute(
+          `INSERT INTO animals 
+           (name, species, breed, sex, date_of_birth, microchip_number, tattoo_number, icad_number, color, weight_kg, body_condition_score, medical_history, allergies, pathologies, current_treatments, created_by) 
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            animal.name,
+            animal.species,
+            animal.breed || null,
+            animal.sex || 'unknown',
+            animal.date_of_birth || null,
+            animal.microchip_number || null,
+            animal.tattoo_number || null,
+            animal.icad_number || null,
+            animal.color || null,
+            animal.weight_kg || null,
+            animal.body_condition_score || null,
+            animal.medical_history || null,
+            animal.allergies || null,
+            animal.pathologies || null,
+            animal.current_treatments || null,
+            request.auth.id
+          ]
+        );
+        const animalId = animalResult.insertId;
+
+        // 3. Lier l'animal au client
+        await connection.execute(
+          `INSERT INTO client_animal (client_id, animal_id, relationship_type, valid_from) 
+           VALUES (?, ?, 'owner', NOW())`,
+          [clientId, animalId]
+        );
+      }
     }
 
     await connection.commit();

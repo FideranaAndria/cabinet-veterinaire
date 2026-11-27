@@ -17,7 +17,13 @@ async function findInvoice(id, executor = pool) {
             invoices.issue_date, invoices.due_date, invoices.status, invoices.notes,
             invoices.total_amount, invoices.paid_amount, invoices.balance_amount,
             invoices.created_at, invoices.updated_at,
-            clients.first_name AS client_first_name, clients.last_name AS client_last_name,
+            clients.first_name AS client_first_name, 
+            clients.last_name AS client_last_name,
+            clients.address_line AS client_address_line,
+            clients.postal_code AS client_postal_code,
+            clients.city AS client_city,
+            clients.phone AS client_phone,
+            clients.email AS client_email,
             animals.name AS animal_name
      FROM invoices
      JOIN clients ON clients.id = invoices.client_id
@@ -28,7 +34,7 @@ async function findInvoice(id, executor = pool) {
   if (invoiceRows.length === 0) return null;
 
   const [lines] = await executor.execute(
-    `SELECT id, description, quantity, unit_price, vat_rate, line_total
+    `SELECT id, product_id, description, quantity, unit_price, vat_rate, line_total
      FROM invoice_lines WHERE invoice_id = ? ORDER BY id`,
     [id],
   );
@@ -133,40 +139,45 @@ export async function createInvoice(request, response) {
       const qty = Number(line.quantity ?? 1);
       const unitPrice = Number(line.unit_price ?? 0);
       const vatRate = Number(line.vat_rate ?? 0);
+      const productId = line.product_id == null ? null : Number(line.product_id);
 
       if (!Number.isFinite(qty) || qty <= 0) throw new HttpError(422, 'La quantité de ligne doit être positive.');
       if (!Number.isFinite(unitPrice) || unitPrice < 0) throw new HttpError(422, 'Le prix unitaire est invalide.');
+      if (productId !== null && !Number.isInteger(qty)) throw new HttpError(422, 'La quantité d’un produit doit être entière.');
 
       const lineTotal = calculateLineTotal(qty, unitPrice, vatRate);
       totalAmount += lineTotal;
 
-      await connection.execute(
-        `INSERT INTO invoice_lines (invoice_id, description, quantity, unit_price, vat_rate, line_total)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [invoiceId, String(line.description ?? 'Service').trim() || 'Service', qty, unitPrice, vatRate, lineTotal],
-      );
-
-      // --- GESTION DU STOCK POUR LES PRODUITS (RÉSERVATION) ---
-      const [products] = await connection.execute(
-        'SELECT id, stock_quantity FROM products WHERE name = ? AND deleted_at IS NULL LIMIT 1',
-        [line.description]
-      );
-
-      if (products.length > 0) {
-        const product = products[0];
+      let product = null;
+      if (productId !== null) {
+        const [products] = await connection.execute(
+          `SELECT id, stock_quantity FROM products
+           WHERE id = ? AND deleted_at IS NULL AND status = 'active' FOR UPDATE`,
+          [productId],
+        );
+        if (products.length === 0) throw new HttpError(422, 'Le produit sélectionné est introuvable ou inactif.');
+        product = products[0];
         if (product.stock_quantity < qty) {
           throw new HttpError(409, `Stock insuffisant pour ${line.description}. Disponible: ${product.stock_quantity}`);
         }
+      }
 
+      await connection.execute(
+        `INSERT INTO invoice_lines (invoice_id, product_id, description, quantity, unit_price, vat_rate, line_total)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [invoiceId, productId, String(line.description ?? 'Service').trim() || 'Service', qty, unitPrice, vatRate, lineTotal],
+      );
+
+      if (product) {
         await connection.execute(
           `INSERT INTO inventory_movements (product_id, movement_type, quantity, reason, performed_by)
            VALUES (?, 'EXIT', ?, 'Réservation sur facture', ?)`,
-          [product.id, qty, request.auth.id]
+          [product.id, qty, request.auth.id],
         );
 
         await connection.execute(
           'UPDATE products SET stock_quantity = stock_quantity - ? WHERE id = ?',
-          [qty, product.id]
+          [qty, product.id],
         );
       }
     }
@@ -204,6 +215,9 @@ export async function createInvoicePayment(request, response) {
     if (invoiceRows.length === 0) throw new HttpError(404, 'Facture introuvable.');
 
     const invoice = invoiceRows[0];
+    if (['DRAFT', 'CANCELLED', 'PAID'].includes(invoice.status)) {
+      throw new HttpError(409, 'Cette facture ne peut pas recevoir de paiement.');
+    }
     const incomingAmount = money(amount);
     const remaining = money(Number(invoice.balance_amount) || 0);
     if (incomingAmount > remaining) throw new HttpError(422, 'Le paiement dépasse le solde restant de la facture.');
@@ -238,47 +252,62 @@ export async function cancelInvoice(request, response) {
   try {
     await connection.beginTransaction();
     const [rows] = await connection.execute(
-      'SELECT id, status FROM invoices WHERE id = ? FOR UPDATE',
+      `SELECT invoices.id, invoices.status, invoices.paid_amount, invoices.consultation_id,
+              EXISTS (SELECT 1 FROM invoice_payments WHERE invoice_id = invoices.id) AS has_payments
+       FROM invoices WHERE invoices.id = ? FOR UPDATE`,
       [request.params.id],
     );
     if (rows.length === 0) throw new HttpError(404, 'Facture introuvable.');
-    if (rows[0].status === 'PAID') {
-      throw new HttpError(422, 'Impossible d\'annuler une facture déjà payée.');
+    if (Number(rows[0].paid_amount) > 0 || Number(rows[0].has_payments) > 0 || rows[0].status === 'PAID') {
+      throw new HttpError(409, 'Impossible d’annuler une facture ayant déjà reçu un paiement.');
     }
     if (rows[0].status === 'CANCELLED') {
       throw new HttpError(422, 'Facture déjà annulée.');
     }
 
-    // --- RESTAURATION DU STOCK À L'ANNULATION ---
     const [invoiceLines] = await connection.execute(
-      'SELECT description, quantity FROM invoice_lines WHERE invoice_id = ?',
+      'SELECT product_id, description, quantity FROM invoice_lines WHERE invoice_id = ?',
       [request.params.id]
     );
 
     for (const line of invoiceLines) {
-      const [products] = await connection.execute(
-        'SELECT id FROM products WHERE name = ? AND deleted_at IS NULL LIMIT 1',
-        [line.description]
-      );
-
-      if (products.length > 0) {
-        const product = products[0];
-        const qty = Number(line.quantity);
-
-        await connection.execute(
-          `INSERT INTO inventory_movements (product_id, movement_type, quantity, reason, performed_by)
-           VALUES (?, 'ENTRY', ?, 'Annulation de facture', ?)`,
-          [product.id, qty, request.auth.id]
+      let productId = line.product_id == null ? null : Number(line.product_id);
+      if (productId === null && rows[0].consultation_id == null) {
+        const [legacyProducts] = await connection.execute(
+          'SELECT id FROM products WHERE name = ? FOR UPDATE',
+          [line.description],
         );
-
-        await connection.execute(
-          'UPDATE products SET stock_quantity = stock_quantity + ? WHERE id = ?',
-          [qty, product.id]
-        );
+        if (legacyProducts.length > 1) {
+          throw new HttpError(409, 'Une ancienne ligne de facture correspond à plusieurs produits. Régularisez le stock avant son annulation.');
+        }
+        productId = legacyProducts[0]?.id ?? null;
       }
-    }
-    // --- FIN RESTAURATION DU STOCK ---
+      if (productId === null) continue;
 
+      const [products] = await connection.execute(
+        'SELECT id FROM products WHERE id = ? FOR UPDATE',
+        [productId],
+      );
+      if (products.length === 0) throw new HttpError(409, 'Le produit lié à cette facture est introuvable.');
+      const qty = Number(line.quantity);
+      if (!Number.isInteger(qty) || qty <= 0) {
+        throw new HttpError(409, 'Une ancienne ligne a une quantité incompatible avec le stock. Régularisez-la avant l’annulation.');
+      }
+      await connection.execute(
+        `INSERT INTO inventory_movements (product_id, movement_type, quantity, reason, performed_by)
+         VALUES (?, 'ENTRY', ?, 'Annulation de facture', ?)`,
+        [productId, qty, request.auth.id],
+      );
+      await connection.execute(
+        'UPDATE products SET stock_quantity = stock_quantity + ? WHERE id = ?',
+        [qty, productId],
+      );
+    }
+
+    await connection.execute(
+      "UPDATE payment_requests SET status = 'CANCELLED' WHERE invoice_id = ? AND status = 'SENT'",
+      [request.params.id],
+    );
     await connection.execute(
       'UPDATE invoices SET status = ? WHERE id = ?',
       ['CANCELLED', request.params.id],
@@ -345,12 +374,37 @@ export async function createInvoiceFromConsultation(request, response) {
         const qty = Number(line.quantity || 1);
         const price = Number(line.unit_price || 0);
         const vat = Number(line.vat_rate || 0);
+        const productId = line.product_id == null ? null : Number(line.product_id);
+        if (productId !== null && !Number.isInteger(qty)) {
+          throw new HttpError(422, 'La quantité d’un produit doit être entière.');
+        }
         const lineTotal = calculateLineTotal(qty, price, vat);
 
+        if (productId !== null) {
+          const [products] = await connection.execute(
+            `SELECT id, stock_quantity FROM products
+             WHERE id = ? AND deleted_at IS NULL AND status = 'active' FOR UPDATE`,
+            [productId],
+          );
+          if (products.length === 0) throw new HttpError(422, 'Le produit sélectionné est introuvable ou inactif.');
+          if (Number(products[0].stock_quantity) < qty) {
+            throw new HttpError(409, `Stock insuffisant pour ${line.description}. Disponible: ${products[0].stock_quantity}`);
+          }
+          await connection.execute(
+            `INSERT INTO inventory_movements (product_id, movement_type, quantity, reason, performed_by)
+             VALUES (?, 'EXIT', ?, 'Réservation sur facture', ?)`,
+            [productId, qty, request.auth.id],
+          );
+          await connection.execute(
+            'UPDATE products SET stock_quantity = stock_quantity - ? WHERE id = ?',
+            [qty, productId],
+          );
+        }
+
         await connection.execute(
-          `INSERT INTO invoice_lines (invoice_id, description, quantity, unit_price, vat_rate, line_total)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-          [invoiceId, line.description, qty, price, vat, lineTotal],
+          `INSERT INTO invoice_lines (invoice_id, product_id, description, quantity, unit_price, vat_rate, line_total)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [invoiceId, productId, line.description, qty, price, vat, lineTotal],
         );
         totalAmount += lineTotal;
       }

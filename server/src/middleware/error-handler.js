@@ -4,7 +4,7 @@ export function notFoundHandler(_request, _response, next) {
   next(error);
 }
 
-export function errorHandler(error, _request, response, _next) {
+export function errorHandler(error, request, response, _next) {
   const status = error.code === 'ER_DUP_ENTRY'
     ? 409
     : Number.isInteger(error.status) && error.status >= 400 && error.status < 500
@@ -12,7 +12,15 @@ export function errorHandler(error, _request, response, _next) {
       : 500;
 
   if (status === 500) {
-    console.error('Unhandled request error');
+    const route = request.route?.path
+      ? `${request.baseUrl}${request.route.path}`
+      : request.path;
+    console.error('Unhandled request error', {
+      method: request.method,
+      route,
+      code: error.code,
+      message: error.message,
+    });
   }
 
   response.status(status).json({

@@ -73,6 +73,18 @@ export async function updateProduct(request, response) {
   response.json({ success: true, data: await findProduct(request.params.id) });
 }
 
+// ✅ NOUVELLE FONCTION : Suppression logique (Soft Delete)
+export async function deleteProduct(request, response) {
+  const [result] = await pool.execute(
+    'UPDATE products SET deleted_at = NOW() WHERE id = ? AND deleted_at IS NULL',
+    [request.params.id],
+  );
+  
+  if (result.affectedRows === 0) throw new HttpError(404, 'Produit introuvable.');
+  
+  response.json({ success: true, message: 'Produit supprimé avec succès.' });
+}
+
 export async function listInventory(request, response) {
   const [rows] = await pool.execute(
     `SELECT products.id, products.sku, products.name, products.category, products.unit,
@@ -134,11 +146,10 @@ export async function createStockMovement(request, response) {
   } finally {
     connection.release();
   }
-  
 }
+
 export async function listStockMovements(request, response) {
   const { page, pageSize, product_id } = request.query;
-  
   const conditions = [];
   const values = [];
   

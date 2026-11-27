@@ -8,11 +8,12 @@
     "start": "node src/server.js",
     "db:migrate": "node scripts/migrate.js",
     "db:seed": "node scripts/bootstrap-demo.js",
+    "db:seed:appointments": "node scripts/seed-weekly-appointments.js",
     "db:seed:prices": "node scripts/seed-service-prices.js",
     "bootstrap:admin": "node scripts/bootstrap-admin.js",
     "bootstrap:veterinarian": "node scripts/bootstrap-veterinarian.js",
     "bootstrap:veterinaire": "node scripts/bootstrap-veterinarian.js",
-    "test": "node --test test/auth.test.js test/health.test.js",
+    "test": "node --test test/auth.test.js test/health.test.js test/malagasy-phone.test.js",
     "test:integration": "node --test integration/core-api.test.js integration/appointments.test.js"
   },
   "dependencies": {

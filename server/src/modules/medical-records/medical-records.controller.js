@@ -27,6 +27,76 @@ function filterQuery(query, dateColumn) {
   return { where: conditions.length ? `WHERE ${conditions.join(' AND ')}` : '', values };
 }
 
+async function restorePrescriptionStock(connection, prescriptionId, userId, reason) {
+  const [items] = await connection.execute(
+    'SELECT product_id, medication_name, quantity FROM prescription_items WHERE prescription_id = ?',
+    [prescriptionId],
+  );
+
+  for (const item of items) {
+    let productId = item.product_id == null ? null : Number(item.product_id);
+    if (productId === null) {
+      const [legacyProducts] = await connection.execute(
+        'SELECT id FROM products WHERE name = ? FOR UPDATE',
+        [item.medication_name],
+      );
+      if (legacyProducts.length > 1) {
+        throw new HttpError(409, 'Un ancien médicament correspond à plusieurs produits. Régularisez le stock avant cette opération.');
+      }
+      productId = legacyProducts[0]?.id ?? null;
+    }
+    if (productId === null) continue;
+
+    const [products] = await connection.execute('SELECT id FROM products WHERE id = ? FOR UPDATE', [productId]);
+    if (products.length === 0) throw new HttpError(409, 'Le produit lié à cette ordonnance est introuvable.');
+    const quantity = Number(item.quantity) || 1;
+    if (!Number.isInteger(quantity) || quantity <= 0) {
+      throw new HttpError(409, 'Un ancien médicament a une quantité incompatible avec le stock. Régularisez-le avant cette opération.');
+    }
+    await connection.execute(
+      `INSERT INTO inventory_movements (product_id, movement_type, quantity, reason, performed_by)
+       VALUES (?, 'ENTRY', ?, ?, ?)`,
+      [productId, quantity, reason, userId],
+    );
+    await connection.execute(
+      'UPDATE products SET stock_quantity = stock_quantity + ? WHERE id = ?',
+      [quantity, productId],
+    );
+  }
+}
+
+async function savePrescriptionItems(connection, prescriptionId, items, userId) {
+  for (const item of items) {
+    const quantity = Number(item.quantity) || 1;
+    const [products] = await connection.execute(
+      `SELECT id, name, stock_quantity FROM products
+       WHERE id = ? AND deleted_at IS NULL AND status = 'active' FOR UPDATE`,
+      [item.product_id],
+    );
+    if (products.length === 0) throw new HttpError(422, 'Le produit sélectionné est introuvable ou inactif.');
+    const product = products[0];
+    if (Number(product.stock_quantity) < quantity) {
+      throw new HttpError(409, `Stock insuffisant pour ${product.name}. Disponible: ${product.stock_quantity}`);
+    }
+
+    await connection.execute(
+      `INSERT INTO prescription_items (prescription_id, product_id, medication_name, dosage, route, posology, duration_days, quantity, instructions)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [prescriptionId, item.product_id, product.name, item.dosage, item.route ?? null, item.posology,
+        item.duration_days ?? null, item.quantity ?? null, item.instructions ?? null],
+    );
+    await connection.execute(
+      `INSERT INTO inventory_movements (product_id, movement_type, quantity, reason, performed_by)
+       VALUES (?, 'EXIT', ?, 'Réservation sur ordonnance', ?)`,
+      [product.id, quantity, userId],
+    );
+    await connection.execute(
+      'UPDATE products SET stock_quantity = stock_quantity - ? WHERE id = ?',
+      [quantity, product.id],
+    );
+  }
+}
+
 async function listRecords(request, response, table, columns, dateColumn) {
   const { page, pageSize } = request.query;
   const { where, values } = filterQuery(request.query, dateColumn);
@@ -73,15 +143,45 @@ export async function updateMedicalAct(request, response) {
   response.json({ success: true, message: 'Acte médical mis à jour.' });
 }
 
+export async function deleteMedicalAct(request, response) {
+  const [result] = await pool.execute('DELETE FROM medical_acts WHERE id = ?', [request.params.id]);
+  if (result.affectedRows === 0) throw new HttpError(404, 'Acte médical introuvable.');
+  response.json({ success: true, message: 'Acte médical supprimé.' });
+}
+
+// --- MODIFIÉ : On récupère aussi les items avec la quantité ---
 export async function listPrescriptions(request, response) {
-  return listRecords(
-    request, response, 'prescriptions',
-    `id, consultation_id, client_id, animal_id, veterinarian_id, issued_at, valid_until,
-     renewals_allowed, status, observations,
-     (SELECT GROUP_CONCAT(medication_name ORDER BY id SEPARATOR ', ')
-      FROM prescription_items WHERE prescription_id = prescriptions.id) AS medications`,
-    'issued_at',
+  const { page, pageSize } = request.query;
+  const { where, values } = filterQuery(request.query, 'issued_at');
+  const offset = (page - 1) * pageSize;
+  const [countRows] = await pool.execute(`SELECT COUNT(*) AS total FROM prescriptions ${where}`, values);
+  
+  const [rows] = await pool.execute(
+    `SELECT p.id, p.consultation_id, p.client_id, p.animal_id, p.veterinarian_id, p.issued_at, p.valid_until,
+            p.renewals_allowed, p.status, p.observations, p.created_at,
+            (SELECT GROUP_CONCAT(medication_name ORDER BY id SEPARATOR ', ')
+             FROM prescription_items WHERE prescription_id = p.id) AS medications
+     FROM prescriptions p
+     ${where}
+     ORDER BY p.issued_at DESC LIMIT ? OFFSET ?`,
+    [...values, pageSize, offset],
   );
+
+  // Pour chaque ordonnance, on récupère ses items (avec la quantité)
+  for (const prescription of rows) {
+    const [items] = await pool.execute(
+      `SELECT id, product_id, medication_name, dosage, route, posology, duration_days, quantity, instructions
+       FROM prescription_items WHERE prescription_id = ?`,
+      [prescription.id],
+    );
+    prescription.items = items;
+  }
+
+  response.json({ 
+    success: true, 
+    data: rows, 
+    pagination: { page, pageSize, total: countRows[0].total, totalPages: Math.ceil(countRows[0].total / pageSize) } 
+  });
 }
 
 export async function createPrescription(request, response) {
@@ -97,37 +197,7 @@ export async function createPrescription(request, response) {
         request.body.valid_until ?? null, request.body.renewals_allowed, request.body.observations ?? null, request.auth.id],
     );
     prescriptionId = result.insertId;
-    
-    // 1. Insertion des items
-    for (const item of request.body.items) {
-      await connection.execute(
-        `INSERT INTO prescription_items (prescription_id, medication_name, dosage, route, posology, duration_days, quantity, instructions)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        [prescriptionId, item.medication_name, item.dosage, item.route ?? null, item.posology,
-          item.duration_days ?? null, item.quantity ?? null, item.instructions ?? null],
-      );
-    }
-
-    // --- LOGIQUE DE STOCK (Dans la transaction) ---
-    for (const item of request.body.items) {
-      // 1. On cherche le produit par son nom
-      const [products] = await connection.execute(
-        'SELECT id, stock_quantity FROM products WHERE name = ? AND deleted_at IS NULL LIMIT 1',
-        [item.medication_name]
-      );
-
-      if (products.length > 0) {
-        const product = products[0];
-        const quantityToRemove = Number(item.quantity) || 1;
-        
-        // 2. On vérifie qu'il y a assez de stock
-        if (product.stock_quantity < quantityToRemove) {
-          throw new HttpError(409, `Stock insuffisant pour ${item.medication_name}. Disponible: ${product.stock_quantity}`);
-        }
-      }
-    }
-    // --- FIN LOGIQUE DE STOCK ---
-
+    await savePrescriptionItems(connection, prescriptionId, request.body.items, request.auth.id);
     await connection.commit();
   } catch (error) {
     await connection.rollback();
@@ -136,8 +206,37 @@ export async function createPrescription(request, response) {
     connection.release();
   }
   
-  // On renvoie la réponse APRÈS le commit et la libération de la connexion
   response.status(201).json({ success: true, data: await getPrescriptionRecord(prescriptionId) });
+}
+
+export async function updatePrescription(request, response) {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [prescriptions] = await connection.execute(
+      'SELECT id, status FROM prescriptions WHERE id = ? FOR UPDATE',
+      [request.params.id],
+    );
+    if (prescriptions.length === 0) throw new HttpError(404, 'Ordonnance introuvable.');
+    if (prescriptions[0].status !== 'active') {
+      throw new HttpError(409, 'Seule une ordonnance active peut être modifiée.');
+    }
+
+    await restorePrescriptionStock(connection, request.params.id, request.auth.id, 'Correction ordonnance (anciennes lignes)');
+    await connection.execute('DELETE FROM prescription_items WHERE prescription_id = ?', [request.params.id]);
+    await savePrescriptionItems(connection, request.params.id, request.body.items, request.auth.id);
+    await connection.execute(
+      'UPDATE prescriptions SET valid_until = ?, renewals_allowed = ?, observations = ? WHERE id = ?',
+      [request.body.valid_until, request.body.renewals_allowed, request.body.observations, request.params.id],
+    );
+    await connection.commit();
+    response.json({ success: true, data: await getPrescriptionRecord(request.params.id) });
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
 }
 
 async function getPrescriptionRecord(id, executor = pool) {
@@ -149,7 +248,7 @@ async function getPrescriptionRecord(id, executor = pool) {
   );
   if (!prescriptions[0]) return null;
   const [items] = await executor.execute(
-    `SELECT id, medication_name, dosage, route, posology, duration_days, quantity, instructions
+    `SELECT id, product_id, medication_name, dosage, route, posology, duration_days, quantity, instructions
      FROM prescription_items WHERE prescription_id = ? ORDER BY id`,
     [id],
   );
@@ -165,10 +264,67 @@ export async function getPrescription(request, response) {
 export async function updatePrescriptionStatus(request, response) {
   const [rows] = await pool.execute('SELECT status FROM prescriptions WHERE id = ? LIMIT 1', [request.params.id]);
   if (rows.length === 0) throw new HttpError(404, 'Ordonnance introuvable.');
-  const transitions = { active: ['dispensed', 'expired', 'cancelled'], dispensed: [], expired: [], cancelled: [] };
+  const transitions = { active: ['dispensed', 'expired'], dispensed: [], expired: [], cancelled: [] };
   if (!transitions[rows[0].status].includes(request.body.status)) throw new HttpError(409, 'Cette transition de statut est interdite.');
   await pool.execute('UPDATE prescriptions SET status = ? WHERE id = ?', [request.body.status, request.params.id]);
   response.json({ success: true, data: await getPrescriptionRecord(request.params.id) });
+}
+
+// --- NOUVELLE FONCTION : Annuler une ordonnance et restaurer le stock ---
+export async function cancelPrescription(request, response) {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    
+    // 1. Récupérer l'ordonnance et ses items
+    const [prescriptions] = await connection.execute(
+      'SELECT id, status FROM prescriptions WHERE id = ? FOR UPDATE',
+      [request.params.id]
+    );
+    if (prescriptions.length === 0) throw new HttpError(404, 'Ordonnance introuvable.');
+    if (prescriptions[0].status === 'cancelled') throw new HttpError(422, 'Ordonnance déjà annulée.');
+    if (prescriptions[0].status !== 'active') throw new HttpError(422, 'Seule une ordonnance active peut être annulée.');
+
+    await restorePrescriptionStock(connection, request.params.id, request.auth.id, 'Annulation d’ordonnance');
+
+    // 3. Changer le statut
+    await connection.execute(
+      'UPDATE prescriptions SET status = ? WHERE id = ?',
+      ['cancelled', request.params.id]
+    );
+
+    await connection.commit();
+    response.json({ success: true, message: 'Ordonnance annulée et stock restauré.' });
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+export async function deletePrescription(request, response) {
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [prescriptions] = await connection.execute(
+      'SELECT id, status FROM prescriptions WHERE id = ? FOR UPDATE',
+      [request.params.id],
+    );
+    if (prescriptions.length === 0) throw new HttpError(404, 'Ordonnance introuvable.');
+    if (['active', 'expired'].includes(prescriptions[0].status)) {
+      await restorePrescriptionStock(connection, request.params.id, request.auth.id, 'Suppression d’ordonnance');
+    }
+    await connection.execute('DELETE FROM prescription_items WHERE prescription_id = ?', [request.params.id]);
+    await connection.execute('DELETE FROM prescriptions WHERE id = ?', [request.params.id]);
+    await connection.commit();
+    response.json({ success: true, message: 'Ordonnance supprimée.' });
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
 }
 
 export async function listVaccinations(request, response) {
@@ -205,4 +361,10 @@ export async function updateVaccination(request, response) {
   );
   if (result.affectedRows === 0) return response.json({ success: true, message: 'Aucune modification nécessaire.' });
   response.json({ success: true, message: 'Vaccination mise à jour.' });
+}
+
+export async function deleteVaccination(request, response) {
+  const [result] = await pool.execute('DELETE FROM vaccinations WHERE id = ?', [request.params.id]);
+  if (result.affectedRows === 0) throw new HttpError(404, 'Vaccination introuvable.');
+  response.json({ success: true, message: 'Vaccination supprimée.' });
 }

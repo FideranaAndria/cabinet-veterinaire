@@ -127,16 +127,30 @@ export default function AppointmentsPage() {
 
   async function saveAppointment(event) {
     event.preventDefault();
+    
+    if (new Date(form.ends_at) <= new Date(form.starts_at)) {
+      setError("L'heure de fin doit être postérieure à l'heure de début.");
+      return;
+    }
+
     setSaving(true);
     setError('');
+    
     try {
       const payload = { ...form, client_id: Number(form.client_id), animal_id: Number(form.animal_id), veterinarian_id: Number(form.veterinarian_id), notes: form.notes || null };
-      if (editingId) await http.put(`/appointments/${editingId}`, payload);
-      else await http.post('/appointments', payload);
+      
+      if (editingId) {
+        await http.put(`/appointments/${editingId}`, payload);
+      } else {
+        await http.post('/appointments', payload);
+      }
+      
       setFormOpen(false);
       setRefreshKey((value) => value + 1);
+      
     } catch (requestError) {
-      setError(requestError.response?.data?.message ?? 'Enregistrement impossible.');
+      const errorMessage = requestError.response?.data?.message || "Enregistrement impossible. Veuillez vérifier les horaires.";
+      setError(errorMessage);
     } finally {
       setSaving(false);
     }
@@ -270,6 +284,13 @@ export default function AppointmentsPage() {
                 <textarea rows="2" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} style={{ padding: '0.6rem', borderRadius: '8px', border: '1px solid #d1d5db' }} />
               </label>
             </div>
+            
+            {error && (
+              <div style={{ padding: '1rem', background: '#fef2f2', border: '1px solid #fca5a5', borderRadius: '8px', color: '#991b1b', fontSize: '0.875rem', marginTop: '1rem' }}>
+                <strong>Erreur : </strong> {error}
+              </div>
+            )}
+
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '1rem', marginTop: '2rem' }}>
               <button type="button" onClick={() => setFormOpen(false)} style={{ padding: '0.6rem 1.2rem', borderRadius: '8px', border: '1px solid #d1d5db', background: 'white', color: '#4b5563', cursor: 'pointer', fontWeight: 500 }}>Annuler</button>
               <button type="submit" disabled={saving} style={{ padding: '0.6rem 1.2rem', borderRadius: '8px', border: 'none', background: '#0f766e', color: 'white', cursor: 'pointer', fontWeight: 600 }}>{saving ? 'Enregistrement…' : 'Enregistrer'}</button>

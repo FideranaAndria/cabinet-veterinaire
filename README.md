@@ -63,6 +63,8 @@ Prerequis : Node.js 20+, npm 10+ et MySQL 8+ ou MariaDB compatible.
 
 Client : `http://localhost:5173`. API : `http://localhost:4000/api/v1`. Documentation OpenAPI : `http://localhost:4000/api-docs`.
 
+Pour remplir le graphique du tableau de bord sans effacer les données existantes, exécuter `npm run db:seed:appointments`. Cette commande ajoute des rendez-vous à la semaine courante en utilisant des clients, animaux associés et vétérinaires actifs déjà présents dans la base. Les créneaux occupés sont ignorés et la commande peut être relancée sans doublons. Le seed complet `npm run db:seed --workspace server` recrée toutes les données et vide les tables avant de les remplir.
+
 Endpoints principaux : `POST /auth/login`, `POST /auth/logout`, `POST /auth/change-password`, CRUD clients/animaux, rendez-vous et consultations, `GET/POST/PUT /medical-records/acts`, `GET/POST /medical-records/prescriptions`, `PATCH /medical-records/prescriptions/:id/status`, et `GET/POST/PUT /medical-records/vaccinations`. Les ordonnance conservent leurs lignes de médicaments ; les éléments médicaux ne sont pas supprimables physiquement. Les routes requièrent un bearer JWT et la permission correspondante.
 
 ## Verification

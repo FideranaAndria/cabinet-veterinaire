@@ -10,6 +10,7 @@ import AppointmentsPage from './pages/AppointmentsPage.jsx';
 import ConsultationPage from './pages/ConsultationPage.jsx';
 import LoginPage from './pages/LoginPage.jsx';
 import NotificationsMenu from './components/NotificationsMenu.jsx';
+import WeeklyAppointmentsChart from './components/WeeklyAppointmentsChart.jsx';
 import RecordsPage from './pages/RecordsPage.jsx';
 import InvoicesPage from './pages/InvoicesPage.jsx';
 import InvoiceDetailPage from './pages/InvoiceDetailPage.jsx';
@@ -19,8 +20,8 @@ import ProductsPage from './pages/ProductsPage.jsx';
 import StockMovementsPage from './pages/StockMovementsPage.jsx';
 import StaffPage from './pages/StaffPage.jsx';
 import { formatMoney } from './utils/currency.js';
-import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import {
+  AlertTriangle,
   Boxes,
   CalendarDays,
   ClipboardList,
@@ -33,6 +34,7 @@ import {
   ReceiptText,
   Stethoscope,
   Tags,
+  TrendingUp,
   UserRoundPlus,
   UsersRound,
 } from 'lucide-react';
@@ -117,16 +119,6 @@ function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [todayAppointments, setTodayAppointments] = useState([]);
 
-  const chartData = [
-    { name: 'Lun', rdv: 4 },
-    { name: 'Mar', rdv: 3 },
-    { name: 'Mer', rdv: 2 },
-    { name: 'Jeu', rdv: 6 },
-    { name: 'Ven', rdv: 8 },
-    { name: 'Sam', rdv: 5 },
-    { name: 'Dim', rdv: 1 },
-  ];
-
   useEffect(() => {
     if (!hasPermission('dashboard.read')) {
       setLoading(false);
@@ -152,7 +144,11 @@ function DashboardPage() {
     active_animals: 0,
     low_stock_products: 0,
     outstanding_invoices: 0,
-    outstanding_amount: 0
+    outstanding_amount: 0,
+    annual_revenue: 0,
+    annual_cogs: 0,
+    annual_profit: 0,
+    annual_stock_value: 0,
   };
 
   const totalImpaye = Number(stats.outstanding_amount) || 0;
@@ -171,7 +167,55 @@ function DashboardPage() {
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.5rem', marginBottom: '2rem' }}>
+            {/* BANDEAU D'ALERTE RUPTURE DE STOCK */}
+      {stats.low_stock_products > 0 && (
+        <div style={{ 
+          background: '#fef2f2', 
+          border: '1px solid #fecaca', 
+          borderRadius: '12px', 
+          padding: '1rem 1.5rem', 
+          marginBottom: '1.5rem',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between', // Pour pousser le bouton à droite
+          gap: '1rem'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+            <div style={{ background: '#fee2e2', color: '#dc2626', padding: '0.5rem', borderRadius: '8px', display: 'flex' }}>
+              <AlertTriangle size={20} />
+            </div>
+            <div>
+              <strong style={{ display: 'block', color: '#991b1b', fontSize: '0.95rem' }}>Alerte de rupture de stock</strong>
+              <span style={{ color: '#b91c1c', fontSize: '0.85rem' }}>
+                {stats.low_stock_products} produit(s) sont en dessous du seuil d'alerte.
+              </span>
+            </div>
+          </div>
+         <Link 
+  to="/records/products?alert=true" 
+  style={{ 
+    background: '#ca5b5b', 
+    color: 'white', 
+    padding: '0.4rem 1rem', 
+    borderRadius: '6px',
+    textDecoration: 'none', 
+    fontSize: '0.8rem', 
+    fontWeight: 600,
+    whiteSpace: 'nowrap',
+    transition: 'background 0.2s'
+  }}
+  onMouseEnter={(e) => e.target.style.background = '#ca5b5b'}
+  onMouseLeave={(e) => e.target.style.background = '#991b1b'}
+>
+  Voir les produits
+</Link>
+        </div>
+      )}
+
+      {/* GRILLE UNIFIÉE DE 4 CARTES */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '1.5rem', marginBottom: '2rem' }}>
+        
+        {/* CARTE 1 : Clients */}
         <div style={{ background: '#fff', padding: '1.5rem', borderRadius: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #f3f4f6' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1rem' }}>
             <div style={{ background: '#e0f2fe', color: '#0369a1', padding: '0.75rem', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -179,12 +223,13 @@ function DashboardPage() {
             </div>
             <p style={{ margin: 0, fontSize: '0.875rem', color: '#6b7280', fontWeight: 500 }}>Clients Actifs</p>
           </div>
-          <h2 style={{ margin: 0, fontSize: '2.5rem', color: '#111827', fontWeight: 700 }}>{stats.active_clients}</h2>
+          <h2 style={{ margin: 0, fontSize: '2rem', color: '#111827', fontWeight: 700 }}>{stats.active_clients}</h2>
           <p style={{ margin: '0.5rem 0 0 0', fontSize: '0.875rem', color: '#16a34a', fontWeight: 500 }}>
             ↗ {stats.active_animals} animaux suivis
           </p>
         </div>
 
+        {/* CARTE 2 : Impayés */}
         <div style={{ background: '#fff', padding: '1.5rem', borderRadius: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #f3f4f6' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1rem' }}>
             <div style={{ background: '#fee2e2', color: '#b91c1c', padding: '0.75rem', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -192,44 +237,45 @@ function DashboardPage() {
             </div>
             <p style={{ margin: 0, fontSize: '0.875rem', color: '#6b7280', fontWeight: 500 }}>Impayés en cours</p>
           </div>
-          <h2 style={{ margin: 0, fontSize: '2.5rem', color: '#111827', fontWeight: 700 }}>{totalImpaye.toLocaleString('fr-FR')} Ar</h2>
+          <h2 style={{ margin: 0, fontSize: '2rem', color: '#111827', fontWeight: 700 }}>{formatMoney(totalImpaye)}</h2>
           <p style={{ margin: '0.5rem 0 0 0', fontSize: '0.875rem', color: '#b91c1c', fontWeight: 500 }}>
             {stats.outstanding_invoices} factures à relancer
           </p>
         </div>
 
+        {/* CARTE 3 : RDV du jour */}
         <div style={{ background: '#fff', padding: '1.5rem', borderRadius: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #f3f4f6' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1rem' }}>
             <div style={{ background: '#f3e8ff', color: '#7e22ce', padding: '0.75rem', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               <CalendarDays size={24} />
             </div>
-            <p style={{ margin: 0, fontSize: '0.875rem', color: '#6b7280', fontWeight: 500 }}>Rendez-vous aujourd'hui</p>
+            <p style={{ margin: 0, fontSize: '0.875rem', color: '#6b7280', fontWeight: 500 }}>Rendez-vous</p>
           </div>
-          <h2 style={{ margin: 0, fontSize: '2.5rem', color: '#111827', fontWeight: 700 }}>{stats.appointments_today}</h2>
-          <p style={{ margin: '0.5rem 0 0 0', fontSize: '0.875rem', color: '#111827', fontWeight: 500 }}>
-            {stats.active_hospitalizations} animaux hospitalisés
+          <h2 style={{ margin: 0, fontSize: '2rem', color: '#111827', fontWeight: 700 }}>{stats.appointments_today}</h2>
+          <p style={{ margin: '0.5rem 0 0 0', fontSize: '0.875rem', color: '#6b7280', fontWeight: 500 }}>
+            Aujourd'hui
+          </p>
+        </div>
+
+        {/* CARTE 4 : Bénéfice Net */}
+        <div style={{ background: '#fff', padding: '1.5rem', borderRadius: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #f3f4f6' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1rem' }}>
+            <div style={{ background: stats.annual_profit >= 0 ? '#dcfce7' : '#fee2e2', color: stats.annual_profit >= 0 ? '#166534' : '#b91c1c', padding: '0.75rem', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <TrendingUp size={24} />
+            </div>
+            <p style={{ margin: 0, fontSize: '0.875rem', color: '#6b7280', fontWeight: 500 }}>Bénéfice Net</p>
+          </div>
+          <h2 style={{ margin: 0, fontSize: '2rem', color: stats.annual_profit >= 0 ? '#16a34a' : '#dc2626', fontWeight: 700 }}>
+            {formatMoney(stats.annual_profit || 0)}
+          </h2>
+          <p style={{ margin: '0.5rem 0 0 0', fontSize: '0.875rem', color: '#6b7280', fontWeight: 500 }}>
+            CA : {formatMoney(stats.annual_revenue || 0)}
           </p>
         </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '1.5rem', marginBottom: '2rem' }}>
-        <div style={{ background: '#fff', padding: '1.5rem', borderRadius: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #f3f4f6' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem' }}>
-            <h2 style={{ margin: 0, fontSize: '1.25rem', fontWeight: 600, color: '#111827' }}>Rendez-vous de la semaine</h2>
-            <Link to="/appointments" className="text-button" style={{ color: '#0f766e', fontSize: '0.875rem' }}>Voir tout</Link>
-          </div>
-          <div style={{ height: '250px', width: '100%' }}>
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={chartData}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e5e7eb" />
-                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#6b7280', fontSize: 12 }} />
-                <YAxis axisLine={false} tickLine={false} tick={{ fill: '#6b7280', fontSize: 12 }} />
-                <Tooltip cursor={{ fill: '#f3f4f6' }} contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px rgba(0,0,0,0.1)' }} />
-                <Bar dataKey="rdv" fill="#0f766e" radius={[4, 4, 0, 0]} barSize={30} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
+        <WeeklyAppointmentsChart appointments={stats.appointments_weekly ?? []} />
 
         <div style={{ background: '#fff', padding: '1.5rem', borderRadius: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #f3f4f6' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem' }}>
@@ -325,7 +371,7 @@ export default function App() {
         <Route path="invoices/services/prices" element={<PermissionRoute permission="invoices.read"><ServicePricesPage /></PermissionRoute>} />
         <Route path="invoices/:id" element={<PermissionRoute permission="invoices.read"><InvoiceDetailPage /></PermissionRoute>} />
         <Route path="records/products" element={<PermissionRoute permission="products.read"><ProductsPage /></PermissionRoute>} />
-        <Route path="records/movements" element={<PermissionRoute permission="inventory.movements.read"><StockMovementsPage /></PermissionRoute>} />
+      <Route path="records/movements" element={<PermissionRoute permission="inventory.read"><StockMovementsPage /></PermissionRoute>} />
         <Route path="records/staff" element={<PermissionRoute permission="staff.read"><StaffPage /></PermissionRoute>} />
         <Route path="records/audit" element={<PermissionRoute permission="audit.read"><RecordsPage /></PermissionRoute>} />
         <Route path="records/:resource" element={<RecordsPage />} />

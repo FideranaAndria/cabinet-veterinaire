@@ -33,15 +33,15 @@ function presentUser(user, access) {
 }
 
 export async function login(request, response) {
-   
-
- console.log('=== LOGIN ===');
-  console.log('body:', JSON.stringify(request.body));
-  console.log('==============');
-
-  
   const [users] = await pool.execute(
-    'SELECT id, email, password_hash, first_name, last_name, is_active FROM users WHERE email = ? LIMIT 1',
+    `SELECT id, email, password_hash, first_name, last_name, is_active
+     FROM users
+     WHERE email = ?
+       AND NOT EXISTS (
+         SELECT 1 FROM staff_profiles
+         WHERE staff_profiles.user_id = users.id AND staff_profiles.status = 'inactive'
+       )
+     LIMIT 1`,
     [request.body.email],
   );
   const user = users[0];
@@ -64,6 +64,7 @@ export async function login(request, response) {
     [sessionId, user.id, exp],
   );
   await pool.execute('UPDATE users SET last_login_at = CURRENT_TIMESTAMP WHERE id = ?', [user.id]);
+  response.locals.userId = user.id;
 
   response.json({
     success: true,

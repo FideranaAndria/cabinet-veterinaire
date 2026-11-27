@@ -1,5 +1,6 @@
 import { pool } from '../src/db/pool.js';
 import bcrypt from 'bcryptjs';
+import { createWeeklyAppointmentSeeds, weeklyAppointmentSeedNote } from './weekly-appointment-seeds.js';
 
 const EUR_TO_ARIARY = 4700;
 const toAriary = (amount) => Math.round(amount * EUR_TO_ARIARY);
@@ -164,7 +165,26 @@ async function bootstrapDemo() {
       `INSERT INTO appointments (client_id, animal_id, veterinarian_id, starts_at, ends_at, reason, status, is_emergency, created_by) VALUES ?`,
       [appointments]
     );
-    console.log(`✓ ${appointments.length} rendez-vous créés\n`);
+    const [calendarRows] = await connection.query(
+      `SELECT DATE_FORMAT(DATE_SUB(CURRENT_DATE, INTERVAL WEEKDAY(CURRENT_DATE) DAY), '%Y-%m-%d') AS week_start,
+              WEEKDAY(CURRENT_DATE) AS today_index,
+              DATE_FORMAT(CURRENT_TIME, '%H:%i') AS db_clock`,
+    );
+    const weeklyAppointments = createWeeklyAppointmentSeeds({
+      weekStart: calendarRows[0].week_start,
+      todayIndex: Number(calendarRows[0].today_index),
+      currentTime: calendarRows[0].db_clock,
+      clientAnimalPairs: clientAnimalLinks.map(([clientId, animalId]) => ({ clientId, animalId })),
+      veterinarianIds: [3, 4],
+      createdBy: 1,
+    });
+    await connection.query(
+      `INSERT INTO appointments
+        (client_id, animal_id, veterinarian_id, starts_at, ends_at, reason, status, is_emergency, created_by, notes)
+       VALUES ?`,
+      [weeklyAppointments],
+    );
+    console.log(`✓ ${appointments.length + weeklyAppointments.length} rendez-vous créés\n`);
 
     // --- 9. CONSULTATIONS (sur les RDV passés) ---
     console.log('🩺 Création des consultations...');
@@ -275,7 +295,7 @@ console.log('✓ 5 notifications créées\n');
     console.log(`  • ${usersData.length} utilisateurs`);
     console.log(`  • ${clients.length} clients`);
     console.log(`  • ${animals.length} animaux`);
-    console.log(`  • ${appointments.length} rendez-vous`);
+    console.log(`  • ${appointments.length + weeklyAppointments.length} rendez-vous`);
     console.log(`  • ${consultations.length} consultations`);
     console.log(`  • ${products.length} produits`);
     console.log(`  • ${invoices.length} factures`);

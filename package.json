@@ -7,6 +7,7 @@
     "build": "npm run build --workspace client",
     "test": "npm run test --workspace server",
     "db:migrate": "npm run db:migrate --workspace server",
+    "db:seed:appointments": "npm run db:seed:appointments --workspace server",
     "bootstrap:admin": "npm run bootstrap:admin --workspace server",
     "bootstrap:veterinarian": "npm run bootstrap:veterinarian --workspace server",
     "bootstrap:veterinaire": "npm run bootstrap:veterinarian --workspace server"

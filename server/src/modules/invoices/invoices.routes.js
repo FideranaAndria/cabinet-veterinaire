@@ -21,7 +21,15 @@ const invoiceLineSchema = z.object({
   quantity: z.coerce.number().gt(0),
   unit_price: z.coerce.number().int().min(0),
   vat_rate: z.coerce.number().min(0).max(100).default(0),
-}).strict();
+  product_id: z.preprocess(
+    (value) => value === '' || value === null ? null : value,
+    z.coerce.number().int().positive().nullable().optional(),
+  ),
+}).strict().superRefine((line, context) => {
+  if (line.product_id !== null && line.product_id !== undefined && !Number.isInteger(line.quantity)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['quantity'], message: 'La quantité d’un produit doit être entière.' });
+  }
+});
 const createSchema = z.object({
   client_id: z.coerce.number().int().positive(),
   animal_id: z.coerce.number().int().positive(),

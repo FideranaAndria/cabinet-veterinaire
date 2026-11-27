@@ -101,7 +101,6 @@ export async function createConsultation(request, response) {
   } finally {
     connection.release();
   }
-  // Mettre à jour le rendez-vous en REALISE
 await connection.execute(
   'UPDATE appointments SET status = ? WHERE id = ?',
   ['REALISE', request.body.appointment_id]

@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react';
-import { http } from '../api/http.js';
+import { authSessionExpiredEvent, http } from '../api/http.js';
 
 const AuthContext = createContext(null);
 const tokenKey = 'cabinet.accessToken';
@@ -18,24 +18,44 @@ export function AuthProvider({ children }) {
   const [user, setUser] = useState(readUser);
 
   useEffect(() => {
+    function handleSessionExpired() {
+      setToken(null);
+      setUser(null);
+    }
+
+    window.addEventListener(authSessionExpiredEvent, handleSessionExpired);
+    return () => window.removeEventListener(authSessionExpiredEvent, handleSessionExpired);
+  }, []);
+
+  useEffect(() => {
     if (!token) return;
 
     let active = true;
-    http.get('/auth/me')
-      .then(({ data }) => {
-        if (!active) return;
-        setUser(data.data.user);
-        sessionStorage.setItem(userKey, JSON.stringify(data.data.user));
-      })
-      .catch(() => {
-        if (!active) return;
-        sessionStorage.removeItem(tokenKey);
-        sessionStorage.removeItem(userKey);
-        setToken(null);
-        setUser(null);
-      });
+    const validateSession = () => {
+      http.get('/auth/me')
+        .then(({ data }) => {
+          if (!active) return;
+          setUser(data.data.user);
+          sessionStorage.setItem(userKey, JSON.stringify(data.data.user));
+        })
+        .catch((error) => {
+          if (!active || error.response?.status !== 401) return;
+          sessionStorage.removeItem(tokenKey);
+          sessionStorage.removeItem(userKey);
+          setToken(null);
+          setUser(null);
+        });
+    };
 
-    return () => { active = false; };
+    validateSession();
+    const intervalId = window.setInterval(validateSession, 30_000);
+    window.addEventListener('focus', validateSession);
+
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', validateSession);
+    };
   }, [token]);
 
   async function login(credentials) {

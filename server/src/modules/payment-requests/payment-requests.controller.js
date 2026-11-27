@@ -54,14 +54,22 @@ export async function recordPaymentRequestPayment(request, response) {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
-    const [requestRows] = await connection.execute('SELECT * FROM payment_requests WHERE id = ? FOR UPDATE', [request.params.id]);
-    const paymentRequest = requestRows[0];
+    const [requestRows] = await connection.execute('SELECT id, invoice_id FROM payment_requests WHERE id = ?', [request.params.id]);
+    if (requestRows.length === 0) throw new HttpError(404, 'Demande de paiement introuvable.');
+    const [invoiceRows] = await connection.execute(
+      'SELECT id, total_amount, paid_amount, balance_amount, status FROM invoices WHERE id = ? FOR UPDATE',
+      [requestRows[0].invoice_id],
+    );
+    const invoice = invoiceRows[0];
+    const [lockedRequestRows] = await connection.execute('SELECT * FROM payment_requests WHERE id = ? FOR UPDATE', [request.params.id]);
+    const paymentRequest = lockedRequestRows[0];
     if (!paymentRequest) throw new HttpError(404, 'Demande de paiement introuvable.');
     if (paymentRequest.status !== 'SENT') throw new HttpError(409, 'Cette demande n’est plus payable.');
-    const [invoiceRows] = await connection.execute('SELECT id, total_amount, paid_amount, balance_amount, status FROM invoices WHERE id = ? FOR UPDATE', [paymentRequest.invoice_id]);
-    const invoice = invoiceRows[0];
+    if (!invoice || ['DRAFT', 'CANCELLED', 'PAID'].includes(invoice.status)) {
+      throw new HttpError(409, 'La facture associée ne peut pas recevoir de paiement.');
+    }
     const amount = money(paymentRequest.amount);
-    if (!invoice || amount > money(invoice.balance_amount)) throw new HttpError(409, 'Le solde de la facture a changé depuis la demande.');
+    if (amount > money(invoice.balance_amount)) throw new HttpError(409, 'Le solde de la facture a changé depuis la demande.');
     const paidAt = request.body.paid_at ? new Date(request.body.paid_at) : new Date();
     await connection.execute(
       `INSERT INTO invoice_payments (invoice_id, amount, payment_method, paid_at, notes, created_by)

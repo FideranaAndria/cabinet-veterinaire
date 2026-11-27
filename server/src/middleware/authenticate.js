@@ -27,6 +27,10 @@ export async function authenticate(request, _response, next) {
          AND user_sessions.revoked_at IS NULL
          AND user_sessions.expires_at > UNIX_TIMESTAMP()
          AND users.is_active = TRUE
+         AND NOT EXISTS (
+           SELECT 1 FROM staff_profiles
+           WHERE staff_profiles.user_id = users.id AND staff_profiles.status = 'inactive'
+         )
        LIMIT 1`,
       [claims.sid, claims.sub],
     );
